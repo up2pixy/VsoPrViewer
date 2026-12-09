@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import {
+  detectSsoGate,
+  parsePrMetadataFromDocument,
+  parseReviewThreadsFromDocument,
+} from '../src/adapter/htmlParser';
+
+describe('parsePrMetadataFromDocument', () => {
+  it('extracts title, state, author, refs, SHAs, and CSRF token from GitHub PR HTML', () => {
+    const html = `
+      <!doctype html>
+      <html>
+        <head><meta name="csrf-token" content="meta-csrf-123" /></head>
+        <body>
+          <h1 class="gh-header-title"><bdi class="js-issue-title">Add ADO PR viewer</bdi></h1>
+          <div class="gh-header-meta">
+            <span class="State">Open</span>
+            <a class="author">alice</a>
+            <span class="base-ref">main</span>
+            <span class="head-ref">feat/ado-view</span>
+          </div>
+          <div class="js-comment-body">Implements phase 1</div>
+          <input type="hidden" name="head_sha" value="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" />
+          <input type="hidden" name="base_sha" value="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" />
+        </body>
+      </html>
+    `;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const meta = parsePrMetadataFromDocument(doc, 'dom');
+
+    expect(meta.title).toBe('Add ADO PR viewer');
+    expect(meta.state).toBe('open');
+    expect(meta.author).toBe('alice');
+    expect(meta.baseRef).toBe('main');
+    expect(meta.headRef).toBe('feat/ado-view');
+    expect(meta.headSha).toBe('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+    expect(meta.baseSha).toBe('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+    expect(meta.csrfToken).toBe('meta-csrf-123');
+    expect(meta.descriptionText).toBe('Implements phase 1');
+  });
+});
+
+describe('parseReviewThreadsFromDocument', () => {
+  it('extracts review threads, resolved status, file path, and comments', () => {
+    const html = `
+      <div class="file" data-path="src/app.ts">
+        <div class="review-thread-component" data-thread-id="t-1" data-resolved="false" data-line="42" data-side="right">
+          <div class="review-comment" id="c-1">
+            <a class="author">bob</a>
+            <relative-time datetime="2026-12-09T10:00:00Z">just now</relative-time>
+            <div class="comment-body">Please rename this variable.</div>
+          </div>
+          <div class="review-comment" id="c-2">
+            <a class="author">alice</a>
+            <div class="comment-body">Good catch, updated!</div>
+          </div>
+        </div>
+      </div>
+    `;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const threads = parseReviewThreadsFromDocument(doc);
+
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toEqual({
+      id: 't-1',
+      path: 'src/app.ts',
+      line: 42,
+      side: 'right',
+      isResolved: false,
+      comments: [
+        {
+          id: 'c-1',
+          author: 'bob',
+          body: 'Please rename this variable.',
+          timestamp: '2026-12-09T10:00:00Z',
+        },
+        {
+          id: 'c-2',
+          author: 'alice',
+          body: 'Good catch, updated!',
+          timestamp: undefined,
+        },
+      ],
+    });
+  });
+});
+
+describe('detectSsoGate', () => {
+  it('detects SSO header, 401/403 status, and SAML HTML interstitials', () => {
+    expect(detectSsoGate(200, '', 'required; url=https://github.com/orgs/acme/sso')).toBe(true);
+    expect(detectSsoGate(403, 'Forbidden')).toBe(true);
+    expect(detectSsoGate(200, '<form>Single sign-on via SAML</form>')).toBe(true);
+    expect(detectSsoGate(200, 'diff --git a/a b/a')).toBe(false);
+  });
+});
