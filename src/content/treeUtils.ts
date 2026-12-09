@@ -130,3 +130,16 @@ export function flattenTreeFiles(nodes: FileTreeNode[]): DiffFile[] {
   walk(nodes);
   return result;
 }
+
+/**
+ * Returns all changed files under the given folder path in tree order.
+ * Passing an empty string returns all files in the tree.
+ */
+export function getFilesUnderFolder(nodes: FileTreeNode[], folderPath: string): DiffFile[] {
+  const all = flattenTreeFiles(nodes);
+  if (!folderPath) {
+    return all;
+  }
+  const prefix = `${folderPath}/`;
+  return all.filter((file) => file.path.startsWith(prefix));
+}

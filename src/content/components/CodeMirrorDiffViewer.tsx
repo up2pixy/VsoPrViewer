@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, lineNumbers, highlightSpecialChars } from '@codemirror/view';
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import {
   getChunks,
   goToNextChunk,
@@ -11,20 +10,31 @@ import {
   type Chunk,
 } from '@codemirror/merge';
 import type { DiffFile, FileDiffContent, ReviewThread } from '../../types/pr';
+import type { ResolvedTheme } from '../theme';
+import { createAdoDiffThemeExtensions } from '../codemirror/adoTheme';
 import { getLanguageExtension } from '../codemirror/languages';
-import { createInlineThreadsExtension } from '../codemirror/threadWidgets';
+import {
+  createCommentGutterAndComposerExtension,
+  createInlineThreadsExtension,
+  type InlineCommentCallbacks,
+} from '../codemirror/threadWidgets';
 import { DiffOverviewRuler, type OverviewMarker } from './DiffOverviewRuler';
 
 export type DiffViewMode = 'split' | 'inline';
 
 interface CodeMirrorDiffViewerProps {
   file: DiffFile;
+  baseLabel: string;
+  headLabel: string;
   content: FileDiffContent | null;
   loading: boolean;
   error: string | null;
   threads: ReviewThread[];
+  theme: ResolvedTheme;
   viewMode: DiffViewMode;
   onViewModeChange: (mode: DiffViewMode) => void;
+  splitRatio: number;
+  onSplitRatioChange: (ratio: number) => void;
   collapseUnchanged: boolean;
   onCollapseUnchangedChange: (value: boolean) => void;
   wordWrap: boolean;
@@ -37,67 +47,16 @@ interface CodeMirrorDiffViewerProps {
   hasNextFile: boolean;
   onPrevFile: () => void;
   onNextFile: () => void;
+  onCreateComment: (
+    file: DiffFile,
+    line: number,
+    side: 'left' | 'right',
+    body: string,
+    startLine?: number
+  ) => Promise<void>;
+  onReplyThread: (thread: ReviewThread, body: string) => Promise<void>;
+  onToggleResolve: (thread: ReviewThread) => Promise<void>;
 }
-
-const adoEditorTheme = EditorView.theme({
-  '&': {
-    fontSize: '12px',
-    fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace',
-    backgroundColor: '#ffffff',
-    color: '#1f2328',
-  },
-  '.cm-content': {
-    padding: '6px 0',
-  },
-  '.cm-gutters': {
-    backgroundColor: '#faf9f8',
-    color: '#8a8886',
-    borderRight: '1px solid #edebe9',
-    userSelect: 'none',
-  },
-  '.cm-lineNumbers .cm-gutterElement': {
-    padding: '0 8px 0 6px',
-    minWidth: '38px',
-  },
-  '.cm-collapsedLines': {
-    backgroundColor: '#eff6fc',
-    color: '#005a9e',
-    borderTop: '1px solid #deecf9',
-    borderBottom: '1px solid #deecf9',
-    padding: '4px 12px',
-    fontSize: '11px',
-    fontWeight: '600',
-    cursor: 'pointer',
-  },
-  '.cm-changedLine': {
-    backgroundColor: 'rgba(46, 160, 67, 0.14)',
-  },
-  '.cm-changedText': {
-    backgroundColor: 'rgba(46, 160, 67, 0.3)',
-  },
-  '.cm-deletedChunk': {
-    backgroundColor: 'rgba(248, 81, 73, 0.14)',
-  },
-  '.cm-deletedChunk del': {
-    backgroundColor: 'rgba(248, 81, 73, 0.3)',
-    textDecoration: 'none',
-  },
-  '.cm-merge-a .cm-changedLine': {
-    backgroundColor: 'rgba(248, 81, 73, 0.14)',
-  },
-  '.cm-merge-a .cm-changedText': {
-    backgroundColor: 'rgba(248, 81, 73, 0.3)',
-  },
-  '.cm-merge-b .cm-changedLine': {
-    backgroundColor: 'rgba(46, 160, 67, 0.14)',
-  },
-  '.cm-merge-b .cm-changedText': {
-    backgroundColor: 'rgba(46, 160, 67, 0.3)',
-  },
-  '.cm-changedLineGutter': {
-    backgroundColor: '#0078d4',
-  },
-});
 
 function buildOverviewMarkers(
   chunks: readonly Chunk[],
@@ -140,12 +99,17 @@ function buildOverviewMarkers(
 
 export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
   file,
+  baseLabel,
+  headLabel,
   content,
   loading,
   error,
   threads,
+  theme,
   viewMode,
   onViewModeChange,
+  splitRatio,
+  onSplitRatioChange,
   collapseUnchanged,
   onCollapseUnchangedChange,
   wordWrap,
@@ -158,13 +122,66 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
   hasNextFile,
   onPrevFile,
   onNextFile,
+  onCreateComment,
+  onReplyThread,
+  onToggleResolve,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const activeEditorRef = useRef<EditorView | null>(null);
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const [chunkCount, setChunkCount] = useState(0);
   const [overviewMarkers, setOverviewMarkers] = useState<OverviewMarker[]>([]);
   const [unanchoredThreads, setUnanchoredThreads] = useState<ReviewThread[]>([]);
+  const [draggingSash, setDraggingSash] = useState(false);
+
+  const callbacksRef = useRef({ file, onCreateComment, onReplyThread, onToggleResolve });
+  callbacksRef.current = { file, onCreateComment, onReplyThread, onToggleResolve };
+
+  const stableCallbacks = useMemo<InlineCommentCallbacks>(
+    () => ({
+      onCreateComment: (line, side, body, startLine) =>
+        callbacksRef.current.onCreateComment(
+          callbacksRef.current.file,
+          line,
+          side,
+          body,
+          startLine
+        ),
+      onReplyThread: (thread, body) => callbacksRef.current.onReplyThread(thread, body),
+      onToggleResolve: (thread) => callbacksRef.current.onToggleResolve(thread),
+    }),
+    []
+  );
+
+  const handleSashMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+
+    setDraggingSash(true);
+    const updateFromClientX = (clientX: number) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.min(0.85, Math.max(0.15, (clientX - rect.left) / rect.width));
+      onSplitRatioChange(ratio);
+    };
+
+    const onMove = (moveEvent: MouseEvent) => updateFromClientX(moveEvent.clientX);
+    const onUp = () => {
+      setDraggingSash(false);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const splitCssVars = {
+    '--ado-split-left': `${(splitRatio * 100).toFixed(2)}%`,
+    '--ado-split-right': `${((1 - splitRatio) * 100).toFixed(2)}%`,
+  } as React.CSSProperties;
 
   const languageExt = useMemo(() => getLanguageExtension(file.path), [file.path]);
 
@@ -192,8 +209,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
       EditorView.editable.of(false),
       lineNumbers(),
       highlightSpecialChars(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-      adoEditorTheme,
+      ...createAdoDiffThemeExtensions(theme),
       languageExt,
     ];
 
@@ -212,12 +228,18 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
     const rightWidgets = createInlineThreadsExtension(
       viewMode === 'split' ? rightThreads : threads,
       modifiedLineCount,
-      showResolvedThreads
+      showResolvedThreads,
+      stableCallbacks
     );
 
     const leftWidgets =
       viewMode === 'split'
-        ? createInlineThreadsExtension(leftThreads, originalLineCount, showResolvedThreads)
+        ? createInlineThreadsExtension(
+            leftThreads,
+            originalLineCount,
+            showResolvedThreads,
+            stableCallbacks
+          )
         : { extension: [], unanchoredThreads: [] };
 
     setUnanchoredThreads([
@@ -231,11 +253,19 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
         root: cmRoot,
         a: {
           doc: content.original,
-          extensions: [...baseExtensions, leftWidgets.extension],
+          extensions: [
+            ...baseExtensions,
+            createCommentGutterAndComposerExtension('left', stableCallbacks),
+            leftWidgets.extension,
+          ],
         },
         b: {
           doc: content.modified,
-          extensions: [...baseExtensions, rightWidgets.extension],
+          extensions: [
+            ...baseExtensions,
+            createCommentGutterAndComposerExtension('right', stableCallbacks),
+            rightWidgets.extension,
+          ],
         },
         highlightChanges: true,
         gutter: true,
@@ -269,6 +299,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
         doc: content.modified,
         extensions: [
           ...baseExtensions,
+          createCommentGutterAndComposerExtension('right', stableCallbacks),
           rightWidgets.extension,
           unifiedMergeView({
             original: content.original,
@@ -307,6 +338,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
     file.path,
     file.isBinary,
     content,
+    theme,
     viewMode,
     collapseUnchanged,
     wordWrap,
@@ -333,7 +365,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
   const resolvedThreadCount = threads.filter((t) => t.isResolved).length;
 
   return (
-    <div className="ado-diff-pane">
+    <div className="ado-diff-pane" style={splitCssVars}>
       <div className="ado-diff-toolbar">
         <div className="ado-diff-toolbar-left">
           <div className="ado-diff-path" title={file.path}>
@@ -355,31 +387,27 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
         </div>
 
         <div className="ado-diff-toolbar-controls">
-          <div className="ado-segmented" role="group" aria-label="Diff layout">
-            <button
-              type="button"
-              className={`ado-seg-btn ${viewMode === 'split' ? 'is-active' : ''}`}
-              onClick={() => onViewModeChange('split')}
-            >
-              Side-by-side
-            </button>
-            <button
-              type="button"
-              className={`ado-seg-btn ${viewMode === 'inline' ? 'is-active' : ''}`}
-              onClick={() => onViewModeChange('inline')}
-            >
-              Inline
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className={`ado-btn ${collapseUnchanged ? 'ado-btn-toggled' : ''}`}
-            onClick={() => onCollapseUnchangedChange(!collapseUnchanged)}
-            title="Toggle collapsing unchanged lines around diff hunks"
+          <select
+            className="ado-select"
+            aria-label="Diff view mode"
+            title="Diff view mode"
+            value={viewMode}
+            onChange={(e) => onViewModeChange(e.target.value as DiffViewMode)}
           >
-            {collapseUnchanged ? 'Collapsed' : 'Full context'}
-          </button>
+            <option value="split">Side-by-side</option>
+            <option value="inline">Inline</option>
+          </select>
+
+          <select
+            className="ado-select"
+            aria-label="Diff context mode"
+            title="Show full file context or collapse unchanged lines"
+            value={collapseUnchanged ? 'collapsed' : 'full'}
+            onChange={(e) => onCollapseUnchangedChange(e.target.value === 'collapsed')}
+          >
+            <option value="full">Full context</option>
+            <option value="collapsed">Collapsed</option>
+          </select>
 
           <button
             type="button"
@@ -481,6 +509,25 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
         </div>
       )}
 
+      {viewMode === 'split' && !file.isBinary && !loading && !error && content && (
+        <div className="ado-split-subheader">
+          <div className="ado-split-pane-label">
+            <span className="ado-pane-tag ado-pane-tag-base">Original</span>
+            <span className="ado-pane-ref">{baseLabel}</span>
+            {file.oldPath && file.oldPath !== file.path && (
+              <span className="ado-pane-filepath">{file.oldPath}</span>
+            )}
+          </div>
+          <div className="ado-split-pane-label">
+            <span className="ado-pane-tag ado-pane-tag-head">Modified</span>
+            <span className="ado-pane-ref">{headLabel}</span>
+            {file.oldPath && file.oldPath !== file.path && (
+              <span className="ado-pane-filepath">{file.path}</span>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="ado-editor-stage">
         {file.isBinary ? (
           <div className="ado-empty">Binary file changed ({file.status}).</div>
@@ -492,10 +539,23 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
           </div>
         ) : (
           <>
-            <div
-              ref={hostRef}
-              className={`ado-cm-host ${viewMode === 'split' ? 'is-split' : 'is-inline'}`}
-            />
+            <div ref={splitContainerRef} className="ado-cm-host-wrap">
+              <div
+                ref={hostRef}
+                className={`ado-cm-host ${viewMode === 'split' ? 'is-split' : 'is-inline'}`}
+              />
+              {viewMode === 'split' && (
+                <div
+                  className={`ado-diff-sash ${draggingSash ? 'is-dragging' : ''}`}
+                  role="separator"
+                  aria-orientation="vertical"
+                  title="Drag to resize left/right diff panes (double-click to reset 50/50)"
+                  style={{ left: `calc(${(splitRatio * 100).toFixed(2)}% - 3px)` }}
+                  onMouseDown={handleSashMouseDown}
+                  onDoubleClick={() => onSplitRatioChange(0.5)}
+                />
+              )}
+            </div>
             <DiffOverviewRuler scrollElement={scrollElement} markers={overviewMarkers} />
           </>
         )}

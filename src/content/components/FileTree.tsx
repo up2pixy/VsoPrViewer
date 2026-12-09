@@ -5,10 +5,15 @@ import {
   type FileTreeNode,
 } from '../treeUtils';
 
+export type TreeSelection =
+  | { kind: 'file'; path: string }
+  | { kind: 'folder'; path: string };
+
 interface FileTreeProps {
+  rootLabel: string;
   tree: FileTreeNode[];
   totalFileCount: number;
-  selectedPath: string | null;
+  selection: TreeSelection | null;
   filterText: string;
   onFilterChange: (value: string) => void;
   collapsedFolders: Set<string>;
@@ -18,6 +23,7 @@ interface FileTreeProps {
   onToggleViewed: (filePath: string) => void;
   threadCountsByPath: Map<string, { active: number; total: number }>;
   onSelectFile: (filePath: string) => void;
+  onSelectFolder: (folderPath: string) => void;
 }
 
 function statusLetter(status: DiffFile['status']): string {
@@ -34,9 +40,10 @@ function statusLetter(status: DiffFile['status']): string {
 }
 
 export const FileTree: React.FC<FileTreeProps> = ({
+  rootLabel,
   tree,
   totalFileCount,
-  selectedPath,
+  selection,
   filterText,
   onFilterChange,
   collapsedFolders,
@@ -46,6 +53,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onToggleViewed,
   threadCountsByPath,
   onSelectFile,
+  onSelectFolder,
 }) => {
   const viewedCount = viewedFiles.size;
   const viewedPct = totalFileCount > 0 ? Math.round((viewedCount / totalFileCount) * 100) : 0;
@@ -53,21 +61,39 @@ export const FileTree: React.FC<FileTreeProps> = ({
   const handleExpandAll = () => onSetCollapsedFolders(new Set());
   const handleCollapseAll = () => onSetCollapsedFolders(new Set(collectAllFolderPaths(tree)));
 
+  const isRootSelected = selection?.kind === 'folder' && selection.path === '';
+
   const renderNodes = (nodes: FileTreeNode[], depth: number): React.ReactNode => {
     return nodes.map((node) => {
       const paddingLeft = 10 + depth * 14;
 
       if (node.kind === 'folder') {
         const isCollapsed = filterText.trim() === '' && collapsedFolders.has(node.fullPath);
+        const isFolderSelected =
+          selection?.kind === 'folder' && selection.path === node.fullPath;
+
         return (
           <div key={`folder:${node.fullPath}`}>
             <div
-              className="ado-folder-row"
+              className={`ado-folder-row ${
+                isFolderSelected ? 'ado-folder-row-selected' : ''
+              }`}
               style={{ paddingLeft }}
-              title={node.fullPath}
-              onClick={() => onToggleFolder(node.fullPath)}
+              title={`${node.fullPath} — click to view all ${node.fileCount} file(s) in collapsed diff`}
+              onClick={() => onSelectFolder(node.fullPath)}
             >
-              <span className="ado-folder-chevron">{isCollapsed ? '▸' : '▾'}</span>
+              <button
+                type="button"
+                className="ado-folder-chevron-btn"
+                title={isCollapsed ? 'Expand folder' : 'Collapse folder'}
+                aria-label={isCollapsed ? `Expand ${node.name}` : `Collapse ${node.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleFolder(node.fullPath);
+                }}
+              >
+                {isCollapsed ? '▸' : '▾'}
+              </button>
               <span className="ado-folder-name">{node.name}</span>
               <span className="ado-folder-count">{node.fileCount}</span>
             </div>
@@ -77,7 +103,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
       }
 
       const { file } = node;
-      const isSelected = selectedPath === file.path;
+      const isSelected = selection?.kind === 'file' && selection.path === file.path;
       const isViewed = viewedFiles.has(file.path);
       const threadInfo = threadCountsByPath.get(file.path);
 
@@ -87,7 +113,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
           className={`ado-file-row ${isSelected ? 'ado-file-row-selected' : ''} ${
             isViewed ? 'ado-file-row-viewed' : ''
           }`}
-          style={{ paddingLeft }}
+          style={{ paddingLeft: paddingLeft + 6 }}
           title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
           onClick={() => onSelectFile(file.path)}
         >
@@ -125,13 +151,32 @@ export const FileTree: React.FC<FileTreeProps> = ({
   return (
     <div className="ado-filetree">
       <div className="ado-sidebar-search">
-        <input
-          className="ado-input"
-          type="text"
-          placeholder="Filter files by path..."
-          value={filterText}
-          onChange={(e) => onFilterChange(e.target.value)}
-        />
+        <div className="ado-search-input-wrap">
+          <input
+            className="ado-input"
+            type="text"
+            placeholder="Filter files by path..."
+            value={filterText}
+            onChange={(e) => onFilterChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && filterText) {
+                e.preventDefault();
+                onFilterChange('');
+              }
+            }}
+          />
+          {filterText && (
+            <button
+              type="button"
+              className="ado-search-clear-btn"
+              title="Clear filter"
+              aria-label="Clear file filter"
+              onClick={() => onFilterChange('')}
+            >
+              ×
+            </button>
+          )}
+        </div>
         <div className="ado-tree-actions">
           <span className="ado-viewed-summary">
             Viewed {viewedCount}/{totalFileCount} ({viewedPct}%)
@@ -163,7 +208,19 @@ export const FileTree: React.FC<FileTreeProps> = ({
         {tree.length === 0 ? (
           <div className="ado-empty">No matching files.</div>
         ) : (
-          renderNodes(tree, 0)
+          <>
+            <div
+              className={`ado-folder-row ado-root-folder-row ${
+                isRootSelected ? 'ado-folder-row-selected' : ''
+              }`}
+              title={`View all ${totalFileCount} changed file(s) in collapsed diff`}
+              onClick={() => onSelectFolder('')}
+            >
+              <span className="ado-folder-name">{rootLabel}</span>
+              <span className="ado-folder-count">{totalFileCount}</span>
+            </div>
+            {renderNodes(tree, 1)}
+          </>
         )}
       </div>
     </div>

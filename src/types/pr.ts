@@ -51,6 +51,12 @@ export interface DiffFile {
   hunks: DiffHunk[];
 }
 
+export interface FormActionData {
+  action: string;
+  method: string;
+  fields: Record<string, string>;
+}
+
 export interface ReviewComment {
   id: string;
   author: string;
@@ -62,9 +68,21 @@ export interface ReviewThread {
   id: string;
   path: string;
   line: number | null;
+  startLine?: number;
   side?: 'left' | 'right';
   isResolved: boolean;
+  isOutdated?: boolean;
   comments: ReviewComment[];
+  replyForm?: FormActionData;
+  resolveForm?: FormActionData;
+}
+
+export interface ConversationComment {
+  id: string;
+  author: string;
+  body: string;
+  timestamp?: string;
+  isReviewSummary?: boolean;
 }
 
 export interface FileDiffContent {
@@ -86,6 +104,9 @@ export interface PrSnapshot {
   metadata: PrMetadata;
   files: DiffFile[];
   threads: ReviewThread[];
+  conversationComments: ConversationComment[];
+  generalCommentForm?: FormActionData;
+  inlineCommentForm?: FormActionData;
   ssoRequired: boolean;
   ssoMessage?: string;
   diagnostics: DiagnosticCheck[];
