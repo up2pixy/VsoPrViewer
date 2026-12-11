@@ -72,7 +72,7 @@ const Popup: React.FC = () => {
 
   return (
     <div>
-      <h2>VSO PR Viewer for GitHub</h2>
+      <h2>DevOps PR Viewer for GitHub</h2>
       <p>
         Uses your active browser session (no PAT needed). Enabled by default on{' '}
         <code>https://github.com/*</code> and <code>https://*.ghe.com/*</code>.

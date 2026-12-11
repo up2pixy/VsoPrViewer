@@ -255,9 +255,15 @@
   gap: 6px;
 }
 
+.ado-search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
 .ado-input {
   width: 100%;
-  padding: 6px 8px;
+  padding: 6px 24px 6px 8px;
   border: 1px solid #8a8886;
   border-radius: 2px;
   font-size: 12px;
@@ -266,6 +272,28 @@
 
 .ado-input:focus {
   border-color: #0078d4;
+}
+
+.ado-search-clear-btn {
+  position: absolute;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: #605e5c;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ado-search-clear-btn:hover {
+  background: #edebe9;
+  color: #1f2328;
 }
 
 .ado-tree-actions {
@@ -317,23 +345,50 @@
 .ado-folder-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding: 4px 10px;
   font-size: 12px;
   font-weight: 600;
   color: #323130;
   cursor: pointer;
   user-select: none;
+  border-left: 3px solid transparent;
 }
 
 .ado-folder-row:hover {
   background: #f3f2f1;
 }
 
-.ado-folder-chevron {
-  width: 10px;
+.ado-folder-row-selected {
+  background: #eff6fc;
+  border-left-color: #0078d4;
+  color: #005a9e;
+}
+
+.ado-root-folder-row {
+  padding-left: 10px;
+  border-bottom: 1px solid #f3f2f1;
+}
+
+.ado-folder-chevron-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
   color: #605e5c;
+  cursor: pointer;
   flex-shrink: 0;
+  font-size: 11px;
+}
+
+.ado-folder-chevron-btn:hover {
+  background: #e1dfdd;
+  color: #1f2328;
 }
 
 .ado-folder-name {
@@ -517,30 +572,30 @@
   flex-wrap: wrap;
 }
 
-.ado-segmented {
-  display: inline-flex;
-  border: 1px solid #c8c6c4;
+.ado-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 28px 5px 10px;
   border-radius: 2px;
-  overflow: hidden;
-}
-
-.ado-seg-btn {
-  padding: 5px 9px;
-  border: none;
-  background: #ffffff;
+  border: 1px solid #c8c6c4;
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath fill='none' stroke='%23605e5c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M2 3.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 10px 10px;
   color: #323130;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  outline: none;
 }
 
-.ado-seg-btn + .ado-seg-btn {
-  border-left: 1px solid #c8c6c4;
+.ado-select:hover {
+  background-color: #f3f2f1;
 }
 
-.ado-seg-btn.is-active {
-  background: #0078d4;
-  color: #ffffff;
+.ado-select:focus {
+  border-color: #0078d4;
 }
 
 .ado-nav-group {
@@ -590,6 +645,73 @@
   margin-bottom: 8px;
 }
 
+.ado-split-subheader {
+  display: flex;
+  background: #faf9f8;
+  border-bottom: 1px solid #e1dfdd;
+  padding-right: 14px;
+  font-size: 11px;
+  color: #605e5c;
+}
+
+.ado-split-pane-label {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+}
+
+.ado-split-pane-label:first-child {
+  flex: 0 0 var(--ado-split-left, 50%);
+  width: var(--ado-split-left, 50%);
+}
+
+.ado-split-pane-label:last-child {
+  flex: 0 0 var(--ado-split-right, 50%);
+  width: var(--ado-split-right, 50%);
+}
+
+.ado-split-pane-label + .ado-split-pane-label {
+  border-left: 1px solid #d2d0ce;
+}
+
+.ado-pane-tag {
+  font-weight: 700;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.ado-pane-tag-base {
+  background: #fde7e9;
+  color: #a4262c;
+}
+
+.ado-pane-tag-head {
+  background: #dff6dd;
+  color: #107c10;
+}
+
+.ado-pane-ref {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  color: #323130;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ado-pane-filepath {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  color: #605e5c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ado-editor-stage {
   position: relative;
   display: flex;
@@ -599,10 +721,17 @@
   overflow: hidden;
 }
 
-.ado-cm-host {
+.ado-cm-host-wrap {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.ado-cm-host {
+  width: 100%;
   height: 100%;
   overflow: hidden;
 }
@@ -619,12 +748,50 @@
 }
 
 .ado-cm-host .cm-mergeViewEditor {
-  flex: 1;
   min-width: 0;
+  overflow: hidden;
+}
+
+.ado-cm-host .cm-mergeViewEditor:first-child {
+  flex: 0 0 var(--ado-split-left, 50%);
+  width: var(--ado-split-left, 50%);
+}
+
+.ado-cm-host .cm-mergeViewEditor:last-child {
+  flex: 0 0 var(--ado-split-right, 50%);
+  width: var(--ado-split-right, 50%);
 }
 
 .ado-cm-host .cm-mergeViewEditor + .cm-mergeViewEditor {
-  border-left: 1px solid #e1dfdd;
+  border-left: 1px solid #d2d0ce;
+  box-shadow: -2px 0 4px rgba(0, 0, 0, 0.04);
+}
+
+.ado-diff-sash {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 12;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.ado-diff-sash:hover,
+.ado-diff-sash.is-dragging {
+  background: rgba(0, 120, 212, 0.35);
+}
+
+.ado-diff-sash:hover::after,
+.ado-diff-sash.is-dragging::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: #0078d4;
 }
 
 .ado-cm-host.is-inline .cm-editor {
@@ -635,12 +802,139 @@
   overflow: auto;
 }
 
+/* Stacked folder diff view (all files under selected folder, collapsed) */
+.ado-folder-totals {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ado-multi-scroll {
+  flex: 1;
+  min-height: 0;
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 16px 24px 16px;
+  background: #f4f4f4;
+}
+
+.ado-folder-file-card {
+  background: #ffffff;
+  border: 1px solid #d2d0ce;
+  border-radius: 3px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  margin-bottom: 14px;
+}
+
+.ado-folder-file-card:last-child {
+  margin-bottom: 0;
+}
+
+.ado-folder-file-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #faf9f8;
+  border-bottom: 1px solid #e1dfdd;
+}
+
+.ado-folder-file-card-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ado-folder-file-card-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.ado-file-card-path-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: #005a9e;
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ado-file-card-path-btn:hover {
+  text-decoration: underline;
+}
+
+.ado-folder-file-card-body {
+  background: #ffffff;
+}
+
+.ado-card-placeholder {
+  padding: 16px;
+  color: #605e5c;
+  font-size: 12px;
+}
+
+.ado-multi-cm-host-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.ado-multi-cm-host {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ado-multi-cm-host .cm-mergeView {
+  height: auto;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.ado-multi-cm-host .cm-mergeViewEditors {
+  display: flex;
+}
+
+.ado-multi-cm-host .cm-mergeViewEditor {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ado-multi-cm-host .cm-mergeViewEditor:first-child {
+  flex: 0 0 var(--ado-split-left, 50%);
+  width: var(--ado-split-left, 50%);
+}
+
+.ado-multi-cm-host .cm-mergeViewEditor:last-child {
+  flex: 0 0 var(--ado-split-right, 50%);
+  width: var(--ado-split-right, 50%);
+}
+
+.ado-multi-cm-host .cm-mergeViewEditor + .cm-mergeViewEditor {
+  border-left: 1px solid #d2d0ce;
+  box-shadow: -2px 0 4px rgba(0, 0, 0, 0.04);
+}
+
+.ado-multi-cm-host.is-inline .cm-editor {
+  height: auto;
+}
+
 /* ADO-style right-side diff overview ruler */
 .ado-overview-ruler {
   position: relative;
   width: 14px;
   flex-shrink: 0;
-  background: #f3f2f1;
+  background: #f8f8f8;
   border-left: 1px solid #e1dfdd;
   cursor: pointer;
   user-select: none;
@@ -650,9 +944,9 @@
   position: absolute;
   left: 0;
   right: 0;
-  background: rgba(0, 120, 212, 0.16);
-  border-top: 1px solid rgba(0, 120, 212, 0.45);
-  border-bottom: 1px solid rgba(0, 120, 212, 0.45);
+  background: rgba(121, 121, 121, 0.22);
+  border-top: 1px solid rgba(100, 100, 100, 0.45);
+  border-bottom: 1px solid rgba(100, 100, 100, 0.45);
   pointer-events: none;
 }
 
@@ -665,24 +959,82 @@
 }
 
 .ado-overview-addition {
-  background: #2da44e;
+  background: #388a34;
 }
 
 .ado-overview-deletion {
-  background: #cf222e;
+  background: #d13438;
 }
 
 .ado-overview-modified {
-  background: #bf8700;
+  background: #0078d4;
 }
 
 .ado-overview-thread {
   left: 1px;
   right: 1px;
-  background: #0078d4;
+  background: #5c2d91;
 }
 
-/* Inline CodeMirror review thread block widgets */
+/* Inline CodeMirror `+` comment gutter: placed right after line numbers, floating above line content */
+.cm-gutter.cm-ado-comment-gutter {
+  width: 0;
+  min-width: 0;
+  overflow: visible !important;
+  position: relative;
+  z-index: 20;
+}
+
+.cm-gutter.cm-ado-comment-gutter .cm-gutterElement {
+  position: relative;
+  width: 0;
+  overflow: visible !important;
+  padding: 0;
+}
+
+.cm-ado-add-comment-btn {
+  position: absolute;
+  left: 6px;
+  top: 1px;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid #005a9e;
+  border-radius: 3px;
+  background: #0078d4;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 25;
+  transition: opacity 0.1s ease, transform 0.1s ease;
+}
+
+.cm-ado-comment-gutter .cm-gutterElement:hover .cm-ado-add-comment-btn,
+.cm-ado-add-comment-btn.is-visible,
+.cm-ado-add-comment-btn:focus {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cm-ado-add-comment-btn:hover {
+  background: #106ebe;
+  transform: scale(1.1);
+}
+
+.cm-ado-comment-target-line {
+  background-color: rgba(0, 120, 212, 0.14) !important;
+  box-shadow: inset 2px 0 0 #0078d4;
+}
+
+/* Inline CodeMirror review thread & composer block widgets */
 .cm-ado-thread-widget {
   margin: 6px 16px 8px 16px;
   max-width: 760px;
@@ -690,32 +1042,46 @@
   border: 1px solid #c8c6c4;
   border-left: 3px solid #0078d4;
   border-radius: 3px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-size: 12px;
   white-space: normal;
   color: #1f2328;
 }
 
+.cm-ado-draft-widget {
+  border-left-color: #0078d4;
+  box-shadow: 0 2px 8px rgba(0, 120, 212, 0.16);
+}
+
 .cm-ado-thread-resolved {
   border-left-color: #107c10;
-  opacity: 0.85;
+  opacity: 0.88;
 }
 
 .cm-ado-thread-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   padding: 6px 10px;
   background: #f3f2f1;
   border-bottom: 1px solid #edebe9;
   font-weight: 600;
 }
 
+.cm-ado-thread-title-wrap,
+.cm-ado-thread-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .cm-ado-thread-status {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 10px;
+  font-weight: 600;
 }
 
 .cm-ado-thread-status.is-active {
@@ -726,6 +1092,11 @@
 .cm-ado-thread-status.is-resolved {
   background: #dff6dd;
   color: #107c10;
+}
+
+.cm-ado-thread-status.is-outdated {
+  background: #fff4ce;
+  color: #8a5700;
 }
 
 .cm-ado-thread-comment {
@@ -746,6 +1117,208 @@
 .cm-ado-thread-body {
   line-height: 1.45;
   white-space: pre-wrap;
+}
+
+.cm-ado-reply-footer {
+  padding: 6px 10px;
+  background: #faf9f8;
+  border-top: 1px solid #edebe9;
+}
+
+.cm-ado-reply-trigger {
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border: 1px solid #d2d0ce;
+  border-radius: 2px;
+  background: #ffffff;
+  color: #605e5c;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cm-ado-reply-trigger:hover {
+  border-color: #8a8886;
+  color: #323130;
+}
+
+.cm-ado-composer-box {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cm-ado-composer-textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 7px 9px;
+  border: 1px solid #8a8886;
+  border-radius: 2px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #1f2328;
+  resize: vertical;
+  outline: none;
+}
+
+.cm-ado-composer-textarea:focus {
+  border-color: #0078d4;
+}
+
+.cm-ado-composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cm-ado-composer-hint {
+  font-size: 11px;
+  color: #605e5c;
+}
+
+.cm-ado-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cm-ado-mini-btn {
+  padding: 4px 10px;
+  border-radius: 2px;
+  border: 1px solid #c8c6c4;
+  background: #ffffff;
+  color: #323130;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cm-ado-mini-btn:hover:not(:disabled) {
+  background: #f3f2f1;
+}
+
+.cm-ado-mini-btn.is-primary {
+  background: #0078d4;
+  border-color: #0078d4;
+  color: #ffffff;
+}
+
+.cm-ado-mini-btn.is-primary:hover:not(:disabled) {
+  background: #106ebe;
+}
+
+.cm-ado-mini-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cm-ado-composer-error {
+  padding: 6px 10px;
+  background: #fde7e9;
+  color: #a4262c;
+  font-size: 11px;
+  border-top: 1px solid #f5c2c7;
+}
+
+/* Overview & Comments Tab */
+.ado-overview-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: #f4f4f4;
+  padding: 16px 20px 32px 20px;
+}
+
+.ado-overview-container {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ado-overview-card {
+  background: #ffffff;
+  border: 1px solid #d2d0ce;
+  border-radius: 3px;
+  padding: 14px 16px;
+}
+
+.ado-overview-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #edebe9;
+}
+
+.ado-overview-card-header h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ado-overview-muted {
+  font-size: 12px;
+  color: #605e5c;
+}
+
+.ado-overview-desc {
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: #1f2328;
+}
+
+.ado-overview-empty {
+  padding: 12px 0;
+  color: #605e5c;
+  font-size: 12px;
+}
+
+.ado-overview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ado-thread-header-left,
+.ado-thread-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ado-comment-body-text {
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.ado-overview-reply-box {
+  padding: 6px 10px;
+  background: #faf9f8;
+  border-top: 1px solid #edebe9;
+}
+
+.ado-general-composer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #edebe9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ado-general-composer h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .ado-thread-card {
@@ -826,4 +1399,299 @@
   text-align: center;
   color: #605e5c;
   width: 100%;
+}
+
+/* ============================================================================
+   Dark Mode (Azure DevOps Dark palette)
+   ============================================================================ */
+.ado-shell[data-theme="dark"] {
+  color-scheme: dark;
+  background: #141414;
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-header,
+.ado-shell[data-theme="dark"] .ado-tabs,
+.ado-shell[data-theme="dark"] .ado-sidebar,
+.ado-shell[data-theme="dark"] .ado-main,
+.ado-shell[data-theme="dark"] .ado-folder-file-card,
+.ado-shell[data-theme="dark"] .ado-folder-file-card-body,
+.ado-shell[data-theme="dark"] .ado-overview-card,
+.ado-shell[data-theme="dark"] .ado-diag-card,
+.ado-shell[data-theme="dark"] .ado-thread-card,
+.ado-shell[data-theme="dark"] .cm-ado-thread-widget {
+  background: #201f1e;
+  color: #f3f2f1;
+  border-color: #3b3a39;
+}
+
+.ado-shell[data-theme="dark"] .ado-diff-toolbar,
+.ado-shell[data-theme="dark"] .ado-split-subheader,
+.ado-shell[data-theme="dark"] .ado-folder-file-card-header,
+.ado-shell[data-theme="dark"] .ado-file-threads-banner,
+.ado-shell[data-theme="dark"] .ado-thread-header,
+.ado-shell[data-theme="dark"] .cm-ado-thread-header,
+.ado-shell[data-theme="dark"] .cm-ado-reply-footer,
+.ado-shell[data-theme="dark"] .ado-overview-reply-box {
+  background: #252423;
+  border-color: #3b3a39;
+  color: #e1dfdd;
+}
+
+.ado-shell[data-theme="dark"] .ado-multi-scroll,
+.ado-shell[data-theme="dark"] .ado-overview-scroll,
+.ado-shell[data-theme="dark"] .ado-diagnostics {
+  background: #141414;
+}
+
+.ado-shell[data-theme="dark"] .ado-pr-id,
+.ado-shell[data-theme="dark"] .ado-link-btn,
+.ado-shell[data-theme="dark"] .ado-file-card-path-btn,
+.ado-shell[data-theme="dark"] .ado-tab-active {
+  color: #6cb8f6;
+}
+
+.ado-shell[data-theme="dark"] .ado-tab-active {
+  border-bottom-color: #2b88d8;
+}
+
+.ado-shell[data-theme="dark"] .ado-tab {
+  color: #b3b0ad;
+}
+
+.ado-shell[data-theme="dark"] .ado-tab:hover {
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-meta-row,
+.ado-shell[data-theme="dark"] .ado-tree-actions,
+.ado-shell[data-theme="dark"] .ado-folder-count,
+.ado-shell[data-theme="dark"] .ado-pane-filepath,
+.ado-shell[data-theme="dark"] .ado-overview-muted,
+.ado-shell[data-theme="dark"] .ado-overview-empty,
+.ado-shell[data-theme="dark"] .ado-card-placeholder,
+.ado-shell[data-theme="dark"] .ado-empty,
+.ado-shell[data-theme="dark"] .ado-comment-meta,
+.ado-shell[data-theme="dark"] .cm-ado-thread-meta,
+.ado-shell[data-theme="dark"] .cm-ado-composer-hint {
+  color: #b3b0ad;
+}
+
+.ado-shell[data-theme="dark"] .ado-pane-ref,
+.ado-shell[data-theme="dark"] .ado-folder-row,
+.ado-shell[data-theme="dark"] .ado-overview-desc,
+.ado-shell[data-theme="dark"] .ado-file-threads-title {
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-branch-pill {
+  background: #2d2c2b;
+  border-color: #484644;
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-btn,
+.ado-shell[data-theme="dark"] .ado-sidebar-toggle,
+.ado-shell[data-theme="dark"] .ado-viewed-toggle,
+.ado-shell[data-theme="dark"] .cm-ado-mini-btn {
+  background: #292827;
+  border-color: #484644;
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-btn:hover:not(:disabled),
+.ado-shell[data-theme="dark"] .ado-sidebar-toggle:hover,
+.ado-shell[data-theme="dark"] .cm-ado-mini-btn:hover:not(:disabled) {
+  background: #323130;
+}
+
+.ado-shell[data-theme="dark"] .ado-btn-toggled {
+  background: #1a3652;
+  border-color: #2b88d8;
+  color: #6cb8f6;
+}
+
+.ado-shell[data-theme="dark"] .ado-btn-primary,
+.ado-shell[data-theme="dark"] .cm-ado-mini-btn.is-primary {
+  background: #0078d4;
+  border-color: #0078d4;
+  color: #ffffff;
+}
+
+.ado-shell[data-theme="dark"] .ado-btn-primary:hover:not(:disabled),
+.ado-shell[data-theme="dark"] .cm-ado-mini-btn.is-primary:hover:not(:disabled) {
+  background: #2b88d8;
+}
+
+.ado-shell[data-theme="dark"] .ado-select {
+  background-color: #292827;
+  border-color: #484644;
+  color: #f3f2f1;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath fill='none' stroke='%23c8c6c4' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M2 3.5l3 3 3-3'/%3E%3C/svg%3E");
+}
+
+.ado-shell[data-theme="dark"] .ado-select:hover {
+  background-color: #323130;
+}
+
+.ado-shell[data-theme="dark"] .ado-select:focus {
+  border-color: #2b88d8;
+}
+
+.ado-shell[data-theme="dark"] .ado-input,
+.ado-shell[data-theme="dark"] .cm-ado-composer-textarea,
+.ado-shell[data-theme="dark"] .cm-ado-reply-trigger {
+  background: #1b1a19;
+  border-color: #484644;
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-input:focus,
+.ado-shell[data-theme="dark"] .cm-ado-composer-textarea:focus {
+  border-color: #2b88d8;
+}
+
+.ado-shell[data-theme="dark"] .cm-ado-reply-trigger {
+  color: #b3b0ad;
+}
+
+.ado-shell[data-theme="dark"] .cm-ado-reply-trigger:hover {
+  border-color: #605e5c;
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-search-clear-btn,
+.ado-shell[data-theme="dark"] .ado-folder-chevron-btn {
+  color: #b3b0ad;
+}
+
+.ado-shell[data-theme="dark"] .ado-search-clear-btn:hover,
+.ado-shell[data-theme="dark"] .ado-folder-chevron-btn:hover {
+  background: #3b3a39;
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-sidebar-search,
+.ado-shell[data-theme="dark"] .ado-root-folder-row,
+.ado-shell[data-theme="dark"] .ado-overview-card-header,
+.ado-shell[data-theme="dark"] .ado-general-composer,
+.ado-shell[data-theme="dark"] .ado-comment,
+.ado-shell[data-theme="dark"] .cm-ado-thread-comment,
+.ado-shell[data-theme="dark"] .ado-diag-row {
+  border-color: #323130;
+}
+
+.ado-shell[data-theme="dark"] .ado-progress-track {
+  background: #323130;
+}
+
+.ado-shell[data-theme="dark"] .ado-folder-row:hover,
+.ado-shell[data-theme="dark"] .ado-file-row:hover {
+  background: #2d2c2b;
+}
+
+.ado-shell[data-theme="dark"] .ado-folder-row-selected,
+.ado-shell[data-theme="dark"] .ado-file-row-selected {
+  background: #1a3652;
+  border-left-color: #2b88d8;
+  color: #f3f2f1;
+}
+
+.ado-shell[data-theme="dark"] .ado-file-row-viewed .ado-file-name {
+  color: #797775;
+}
+
+.ado-shell[data-theme="dark"] .ado-splitter {
+  background: #252423;
+  border-color: #3b3a39;
+}
+
+.ado-shell[data-theme="dark"] .ado-splitter:hover {
+  background: #2b88d8;
+}
+
+.ado-shell[data-theme="dark"] .ado-split-pane-label + .ado-split-pane-label,
+.ado-shell[data-theme="dark"] .ado-cm-host .cm-mergeViewEditor + .cm-mergeViewEditor,
+.ado-shell[data-theme="dark"] .ado-multi-cm-host .cm-mergeViewEditor + .cm-mergeViewEditor {
+  border-left-color: #3b3a39;
+  box-shadow: -2px 0 6px rgba(0, 0, 0, 0.35);
+}
+
+.ado-shell[data-theme="dark"] .ado-overview-ruler {
+  background: #1b1a19;
+  border-left-color: #333333;
+}
+
+.ado-shell[data-theme="dark"] .ado-overview-viewport {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.ado-shell[data-theme="dark"] .ado-stat-add,
+.ado-shell[data-theme="dark"] .ado-diag-ok {
+  color: #6ccb5f;
+}
+
+.ado-shell[data-theme="dark"] .ado-stat-del,
+.ado-shell[data-theme="dark"] .ado-diag-error {
+  color: #f1707b;
+}
+
+.ado-shell[data-theme="dark"] .ado-diag-warning {
+  color: #f2c94c;
+}
+
+.ado-shell[data-theme="dark"] .ado-badge-open,
+.ado-shell[data-theme="dark"] .ado-status-added,
+.ado-shell[data-theme="dark"] .ado-source-pill.is-full,
+.ado-shell[data-theme="dark"] .ado-pane-tag-head,
+.ado-shell[data-theme="dark"] .ado-thread-pill-resolved,
+.ado-shell[data-theme="dark"] .cm-ado-thread-status.is-resolved {
+  background: rgba(82, 168, 71, 0.22);
+  color: #7ee787;
+}
+
+.ado-shell[data-theme="dark"] .ado-badge-closed,
+.ado-shell[data-theme="dark"] .ado-status-deleted,
+.ado-shell[data-theme="dark"] .ado-pane-tag-base,
+.ado-shell[data-theme="dark"] .cm-ado-composer-error {
+  background: rgba(241, 76, 76, 0.22);
+  color: #ff9492;
+  border-color: rgba(241, 76, 76, 0.4);
+}
+
+.ado-shell[data-theme="dark"] .ado-badge-merged {
+  background: rgba(163, 113, 247, 0.22);
+  color: #d2a8ff;
+}
+
+.ado-shell[data-theme="dark"] .ado-badge-draft,
+.ado-shell[data-theme="dark"] .ado-badge-unknown {
+  background: #323130;
+  color: #d2d0ce;
+}
+
+.ado-shell[data-theme="dark"] .ado-status-modified,
+.ado-shell[data-theme="dark"] .cm-ado-thread-status.is-active {
+  background: rgba(43, 136, 216, 0.24);
+  color: #79c0ff;
+}
+
+.ado-shell[data-theme="dark"] .ado-status-renamed,
+.ado-shell[data-theme="dark"] .ado-source-pill.is-hunks,
+.ado-shell[data-theme="dark"] .cm-ado-thread-status.is-outdated {
+  background: rgba(242, 201, 76, 0.2);
+  color: #f2c94c;
+}
+
+.ado-shell[data-theme="dark"] .ado-sso-banner,
+.ado-shell[data-theme="dark"] .ado-info-banner {
+  background: #433519;
+  border-bottom-color: #6b5322;
+  color: #fce100;
+}
+
+.ado-shell[data-theme="dark"] .cm-ado-comment-target-line {
+  background-color: rgba(43, 136, 216, 0.22) !important;
+  box-shadow: inset 2px 0 0 #2b88d8;
 }

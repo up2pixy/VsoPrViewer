@@ -1,4 +1,11 @@
-import type { PrMetadata, PrState, ReviewComment, ReviewThread } from '../types/pr';
+import type {
+  ConversationComment,
+  FormActionData,
+  PrMetadata,
+  PrState,
+  ReviewComment,
+  ReviewThread,
+} from '../types/pr';
 
 function cleanText(value: string | null | undefined): string {
   return (value ?? '').replace(/\s+/g, ' ').trim();
@@ -11,6 +18,46 @@ function parseStateText(raw: string): PrState {
   if (lower.includes('closed')) return 'closed';
   if (lower.includes('open')) return 'open';
   return 'unknown';
+}
+
+function resolveActionUrl(rawAction: string | null, origin?: string): string | null {
+  if (!rawAction) return null;
+  const trimmed = rawAction.trim();
+  if (!trimmed) return null;
+  try {
+    if (origin) {
+      return new URL(trimmed, origin).toString();
+    }
+    return trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
+/**
+ * Extracts a form's action URL, HTTP method, and all hidden/default input fields
+ * (including Rails per-form authenticity_token).
+ */
+export function extractFormData(
+  form: HTMLFormElement | null,
+  origin?: string
+): FormActionData | undefined {
+  if (!form) return undefined;
+  const action = resolveActionUrl(form.getAttribute('action'), origin);
+  if (!action) return undefined;
+
+  const fields: Record<string, string> = {};
+  const inputs = form.querySelectorAll<HTMLInputElement>(
+    'input[type="hidden"][name], input[name="authenticity_token"]'
+  );
+  inputs.forEach((input) => {
+    if (input.name) {
+      fields[input.name] = input.value;
+    }
+  });
+
+  const method = (fields['_method'] || form.getAttribute('method') || 'POST').toUpperCase();
+  return { action, method, fields };
 }
 
 /**
@@ -169,75 +216,312 @@ export function extractCommitShas(doc: Document): { baseSha?: string; headSha?: 
   return { baseSha, headSha };
 }
 
-/**
- * Extracts review threads and their comments from a GitHub PR /files or conversation document.
- */
-export function parseReviewThreadsFromDocument(doc: Document): ReviewThread[] {
+function normalizeSide(raw: string | null | undefined): 'left' | 'right' | undefined {
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower === 'left' || lower === 'deletion' || lower === 'old') return 'left';
+  if (lower === 'right' || lower === 'addition' || lower === 'new') return 'right';
+  return undefined;
+}
+
+function parseLineAndSideFromRow(tr: Element | null): {
+  line: number | null;
+  side?: 'left' | 'right';
+} {
+  if (!tr) return { line: null };
+
+  const rightCell = tr.querySelector<HTMLElement>(
+    'td.js-blob-rnum[data-line-number], td[data-split-side="right"][data-line-number]'
+  );
+  const leftCell = tr.querySelector<HTMLElement>(
+    'td.js-blob-lnum[data-line-number], td[data-split-side="left"][data-line-number]'
+  );
+
+  const rightVal = rightCell?.getAttribute('data-line-number');
+  if (rightVal && /^\d+$/.test(rightVal)) {
+    return { line: Number.parseInt(rightVal, 10), side: 'right' };
+  }
+
+  const leftVal = leftCell?.getAttribute('data-line-number');
+  if (leftVal && /^\d+$/.test(leftVal)) {
+    return { line: Number.parseInt(leftVal, 10), side: 'left' };
+  }
+
+  const anyCells = tr.querySelectorAll<HTMLElement>('td[data-line-number]');
+  for (let i = anyCells.length - 1; i >= 0; i--) {
+    const val = anyCells[i].getAttribute('data-line-number');
+    if (val && /^\d+$/.test(val)) {
+      return {
+        line: Number.parseInt(val, 10),
+        side: i === 0 && anyCells.length > 1 ? 'left' : 'right',
+      };
+    }
+  }
+
+  return { line: null };
+}
+
+function parseEmbeddedJsonThreads(doc: Document): ReviewThread[] {
   const threads: ReviewThread[] = [];
-  const seenIds = new Set<string>();
+  const scripts = doc.querySelectorAll('script[type="application/json"]');
+
+  const visit = (node: unknown) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+
+    const obj = node as Record<string, unknown>;
+    const candidateArray =
+      (Array.isArray(obj.reviewThreads) ? obj.reviewThreads : null) ??
+      (Array.isArray(obj.pullRequestReviewThreads) ? obj.pullRequestReviewThreads : null) ??
+      (obj.reviewThreads &&
+      typeof obj.reviewThreads === 'object' &&
+      Array.isArray((obj.reviewThreads as Record<string, unknown>).nodes)
+        ? ((obj.reviewThreads as Record<string, unknown>).nodes as unknown[])
+        : null);
+
+    if (candidateArray) {
+      for (const rawThread of candidateArray) {
+        if (!rawThread || typeof rawThread !== 'object') continue;
+        const t = rawThread as Record<string, unknown>;
+        const path = typeof t.path === 'string' ? t.path : '';
+        if (!path) continue;
+
+        const rawComments = Array.isArray(t.comments)
+          ? t.comments
+          : t.comments &&
+              typeof t.comments === 'object' &&
+              Array.isArray((t.comments as Record<string, unknown>).nodes)
+            ? ((t.comments as Record<string, unknown>).nodes as unknown[])
+            : [];
+
+        const comments: ReviewComment[] = [];
+        for (const rawComment of rawComments) {
+          if (!rawComment || typeof rawComment !== 'object') continue;
+          const c = rawComment as Record<string, unknown>;
+          const body =
+            typeof c.bodyText === 'string'
+              ? c.bodyText.trim()
+              : typeof c.body === 'string'
+                ? c.body.trim()
+                : '';
+          if (!body) continue;
+
+          const authorObj = c.author as Record<string, unknown> | undefined;
+          const author =
+            typeof authorObj?.login === 'string'
+              ? authorObj.login
+              : typeof c.authorLogin === 'string'
+                ? c.authorLogin
+                : 'unknown';
+          const id =
+            typeof c.databaseId === 'number' || typeof c.databaseId === 'string'
+              ? `r${c.databaseId}`
+              : typeof c.id === 'string'
+                ? c.id
+                : `${path}-c${comments.length}`;
+          const timestamp = typeof c.createdAt === 'string' ? c.createdAt : undefined;
+
+          comments.push({ id, author, body, timestamp });
+        }
+
+        if (comments.length > 0) {
+          const lineCandidate =
+            typeof t.line === 'number'
+              ? t.line
+              : typeof t.originalLine === 'number'
+                ? t.originalLine
+                : null;
+          const startLineCandidate =
+            typeof t.startLine === 'number'
+              ? t.startLine
+              : typeof t.originalStartLine === 'number'
+                ? t.originalStartLine
+                : undefined;
+          const side = normalizeSide(
+            typeof t.diffSide === 'string'
+              ? t.diffSide
+              : typeof t.side === 'string'
+                ? t.side
+                : undefined
+          );
+          const parsedThread: ReviewThread = {
+            id: typeof t.id === 'string' ? t.id : comments[0].id,
+            path,
+            line: lineCandidate,
+            side,
+            isResolved: Boolean(t.isResolved),
+            isOutdated: Boolean(t.isOutdated) || undefined,
+            comments,
+          };
+          if (
+            startLineCandidate !== undefined &&
+            lineCandidate !== null &&
+            startLineCandidate < lineCandidate
+          ) {
+            parsedThread.startLine = startLineCandidate;
+          }
+          threads.push(parsedThread);
+        }
+      }
+    }
+
+    for (const value of Object.values(obj)) {
+      if (value && typeof value === 'object') {
+        visit(value);
+      }
+    }
+  };
+
+  scripts.forEach((script) => {
+    const text = script.textContent;
+    if (!text || (!text.includes('reviewThreads') && !text.includes('pullRequestReviewThreads'))) {
+      return;
+    }
+    try {
+      visit(JSON.parse(text));
+    } catch {
+      // Ignore malformed JSON scripts
+    }
+  });
+
+  return threads;
+}
+
+/**
+ * Extracts review threads and their comments (plus reply/resolve form actions) from a GitHub
+ * PR /files page, conversation timeline, or embedded React JSON payload.
+ */
+export function parseReviewThreadsFromDocument(
+  doc: Document,
+  origin?: string
+): ReviewThread[] {
+  const threads: ReviewThread[] = [];
+  const seenKeys = new Set<string>();
 
   const threadContainers = doc.querySelectorAll<HTMLElement>(
-    '.review-thread-component, [data-resolved], .js-resolvable-timeline-thread-container'
+    '.review-thread-component, .js-resolvable-timeline-thread-container, [data-resolved]'
   );
 
   threadContainers.forEach((container, idx) => {
-    const threadId =
-      container.getAttribute('data-thread-id') ??
-      container.id ??
-      `thread-${idx}`;
+    const parentThread = container.parentElement?.closest(
+      '.review-thread-component, .js-resolvable-timeline-thread-container'
+    );
+    if (parentThread && parentThread !== container) return;
 
-    if (seenIds.has(threadId)) return;
+    const replyFormEl = container.querySelector<HTMLFormElement>(
+      'form[action*="review_comment"], form.js-new-comment-form'
+    );
+    const replyForm = extractFormData(replyFormEl, origin);
+
+    const resolveFormEl = container.querySelector<HTMLFormElement>(
+      'form[action*="/resolve"], form[action*="/unresolve"], form.js-resolvable-timeline-thread-form'
+    );
+    const resolveForm = extractFormData(resolveFormEl, origin);
 
     const isResolved =
       container.getAttribute('data-resolved') === 'true' ||
-      container.classList.contains('is-resolved');
+      container.classList.contains('is-resolved') ||
+      Boolean(resolveForm?.action.includes('/unresolve'));
 
-    // Locate associated file path from ancestor diff container or summary link
-    const fileContainer = container.closest<HTMLElement>('[data-path], .file');
+    const isOutdated =
+      container.getAttribute('data-outdated') === 'true' ||
+      /outdated/i.test(cleanText(container.querySelector('.Label')?.textContent));
+
+    const fileContainer = container.closest<HTMLElement>('.file, [data-path]');
     const path =
-      fileContainer?.getAttribute('data-path') ??
+      replyForm?.fields['path'] ||
+      fileContainer?.getAttribute('data-path') ||
+      fileContainer?.querySelector<HTMLElement>('.file-header[data-path]')?.getAttribute('data-path') ||
+      fileContainer?.querySelector<HTMLElement>('[data-tagsearch-path]')?.getAttribute('data-tagsearch-path') ||
       cleanText(
         fileContainer?.querySelector('.file-info a[title]')?.getAttribute('title') ??
-          container.querySelector('summary a')?.textContent
-      ) ??
+          container.querySelector('summary a, .file-info a')?.textContent
+      ) ||
       'unknown';
 
-    // Locate line number and side if present on surrounding diff row
-    const lineHost = container.hasAttribute('data-line')
-      ? container
-      : container.closest<HTMLElement>('[data-line]');
-    const lineAttr = lineHost?.getAttribute('data-line');
-    const lineNum = lineAttr ? Number.parseInt(lineAttr, 10) : NaN;
-    const line = Number.isFinite(lineNum) ? lineNum : null;
+    let line: number | null = null;
+    let startLine: number | undefined;
+    let side: 'left' | 'right' | undefined;
 
-    const sideAttr =
-      container.getAttribute('data-side') ??
-      lineHost?.getAttribute('data-side') ??
-      container.closest<HTMLElement>('[data-side]')?.getAttribute('data-side');
-    const side: 'left' | 'right' | undefined =
-      sideAttr === 'left' || sideAttr === 'deletion'
-        ? 'left'
-        : sideAttr === 'right' || sideAttr === 'addition'
-          ? 'right'
-          : undefined;
+    if (replyForm?.fields['line'] && /^\d+$/.test(replyForm.fields['line'])) {
+      line = Number.parseInt(replyForm.fields['line'], 10);
+      side = normalizeSide(replyForm.fields['side']);
+    }
+    if (replyForm?.fields['start_line'] && /^\d+$/.test(replyForm.fields['start_line'])) {
+      const parsedStart = Number.parseInt(replyForm.fields['start_line'], 10);
+      if (line === null || parsedStart < line) {
+        startLine = parsedStart;
+      }
+    }
+
+    if (line === null) {
+      const lineHost = container.hasAttribute('data-line')
+        ? container
+        : container.closest<HTMLElement>('[data-line]');
+      const lineAttr = lineHost?.getAttribute('data-line');
+      if (lineAttr && /^\d+$/.test(lineAttr)) {
+        line = Number.parseInt(lineAttr, 10);
+      }
+      side =
+        side ??
+        normalizeSide(
+          container.getAttribute('data-side') ??
+            lineHost?.getAttribute('data-side') ??
+            container.closest<HTMLElement>('[data-side]')?.getAttribute('data-side')
+        );
+    }
+
+    if (line === null) {
+      const inlineTr = container.closest('tr.inline-comments, tr.js-inline-comments-container');
+      if (inlineTr) {
+        let prev = inlineTr.previousElementSibling;
+        while (prev && prev.classList.contains('inline-comments')) {
+          prev = prev.previousElementSibling;
+        }
+        const fromPrev = parseLineAndSideFromRow(prev);
+        line = fromPrev.line;
+        side = side ?? fromPrev.side;
+      }
+    }
+
+    if (line === null) {
+      const miniDiffRows = container.querySelectorAll('.diff-table tr');
+      for (let i = miniDiffRows.length - 1; i >= 0; i--) {
+        const parsed = parseLineAndSideFromRow(miniDiffRows[i]);
+        if (parsed.line !== null) {
+          line = parsed.line;
+          side = side ?? parsed.side;
+          break;
+        }
+      }
+    }
 
     const commentEls = container.querySelectorAll<HTMLElement>(
       '.review-comment, .js-comment'
     );
 
     const comments: ReviewComment[] = [];
+    const seenCommentIds = new Set<string>();
     commentEls.forEach((commentEl, cIdx) => {
       const bodyEl = commentEl.querySelector('.comment-body, .js-comment-body');
       const body = (bodyEl?.textContent ?? '').trim();
       if (!body) return;
 
+      const rawId = commentEl.id || `${idx}-c${cIdx}`;
+      if (seenCommentIds.has(rawId)) return;
+      seenCommentIds.add(rawId);
+
       const author =
         cleanText(commentEl.querySelector('.author')?.textContent) || 'unknown';
       const timeEl = commentEl.querySelector('relative-time, time');
-      const timestamp = timeEl?.getAttribute('datetime') || cleanText(timeEl?.textContent) || undefined;
+      const timestamp =
+        timeEl?.getAttribute('datetime') || cleanText(timeEl?.textContent) || undefined;
 
       comments.push({
-        id: commentEl.id || `${threadId}-c${cIdx}`,
+        id: rawId,
         author,
         body,
         timestamp,
@@ -245,19 +529,193 @@ export function parseReviewThreadsFromDocument(doc: Document): ReviewThread[] {
     });
 
     if (comments.length > 0) {
-      seenIds.add(threadId);
-      threads.push({
+      const threadId =
+        container.getAttribute('data-thread-id') ||
+        container.id ||
+        comments[0].id ||
+        `thread-${idx}`;
+      const dedupeKey = comments[0].id.replace(/^discussion_/, '') || threadId;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+
+      const thread: ReviewThread = {
         id: threadId,
-        path: path || 'unknown',
+        path,
         line,
         side,
         isResolved,
         comments,
-      });
+      };
+      if (startLine !== undefined && line !== null && startLine < line) {
+        thread.startLine = startLine;
+      }
+      if (isOutdated) thread.isOutdated = true;
+      if (replyForm) thread.replyForm = replyForm;
+      if (resolveForm) thread.resolveForm = resolveForm;
+      threads.push(thread);
     }
   });
 
-  return threads;
+  const jsonThreads = parseEmbeddedJsonThreads(doc);
+  return mergeReviewThreads([threads, jsonThreads]);
+}
+
+function normalizeCommentKey(id: string): string {
+  return id.replace(/^(?:discussion_r|discussion_|pullrequestreview-|r)/, '');
+}
+
+/**
+ * Merges review threads extracted from multiple sources (live DOM, /files, /pull/{id}, JSON),
+ * deduplicating by first comment ID or (path + line + author + body prefix) and preserving
+ * the richest metadata and form tokens.
+ */
+export function mergeReviewThreads(lists: ReviewThread[][]): ReviewThread[] {
+  const byKey = new Map<string, ReviewThread>();
+
+  for (const list of lists) {
+    for (const thread of list) {
+      const firstComment = thread.comments[0];
+      const key =
+        firstComment?.id && /\d/.test(firstComment.id)
+          ? `cid:${normalizeCommentKey(firstComment.id)}`
+          : `loc:${thread.path}:${thread.line ?? ''}:${firstComment?.author ?? ''}:${firstComment?.body.slice(0, 60) ?? ''}`;
+
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, thread);
+        continue;
+      }
+
+      const merged: ReviewThread = {
+        id: existing.id || thread.id,
+        path: existing.path !== 'unknown' ? existing.path : thread.path,
+        line: existing.line ?? thread.line,
+        side: existing.side ?? thread.side,
+        isResolved: existing.isResolved || thread.isResolved,
+        comments:
+          thread.comments.length > existing.comments.length ? thread.comments : existing.comments,
+      };
+      if (existing.startLine ?? thread.startLine) {
+        merged.startLine = existing.startLine ?? thread.startLine;
+      }
+      if (existing.isOutdated || thread.isOutdated) merged.isOutdated = true;
+      if (existing.replyForm ?? thread.replyForm) {
+        merged.replyForm = existing.replyForm ?? thread.replyForm;
+      }
+      if (existing.resolveForm ?? thread.resolveForm) {
+        merged.resolveForm = existing.resolveForm ?? thread.resolveForm;
+      }
+      byKey.set(key, merged);
+    }
+  }
+
+  return Array.from(byKey.values());
+}
+
+/**
+ * Extracts general PR conversation comments and review summaries from a PR Conversation document.
+ */
+export function parseConversationCommentsFromDocument(doc: Document): ConversationComment[] {
+  const comments: ConversationComment[] = [];
+  const seen = new Set<string>();
+
+  const nodes = doc.querySelectorAll<HTMLElement>(
+    '.timeline-comment.js-comment, [id^="issuecomment-"], [id^="pullrequestreview-"]'
+  );
+
+  nodes.forEach((el, idx) => {
+    if (
+      el.closest('.review-thread-component, .js-resolvable-timeline-thread-container, .inline-comments')
+    ) {
+      return;
+    }
+    if (el.id.startsWith('pullrequest-')) {
+      return;
+    }
+
+    const bodyEl = el.querySelector('.comment-body, .js-comment-body');
+    const body = (bodyEl?.textContent ?? '').trim();
+    if (!body) return;
+
+    const id = el.id || `conv-${idx}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+
+    const author = cleanText(el.querySelector('.author')?.textContent) || 'unknown';
+    const timeEl = el.querySelector('relative-time, time');
+    const timestamp =
+      timeEl?.getAttribute('datetime') || cleanText(timeEl?.textContent) || undefined;
+    const isReviewSummary = id.startsWith('pullrequestreview-');
+
+    const item: ConversationComment = {
+      id,
+      author,
+      body,
+      timestamp,
+    };
+    if (isReviewSummary) item.isReviewSummary = true;
+    comments.push(item);
+  });
+
+  return comments;
+}
+
+/**
+ * Extracts the authenticated general PR comment form (`comment[body]`) from /pull/{id}.
+ */
+export function extractGeneralCommentForm(
+  doc: Document,
+  origin?: string
+): FormActionData | undefined {
+  const candidates = doc.querySelectorAll<HTMLFormElement>(
+    'form.js-new-comment-form, form[action*="/comment"], form[action*="/issue_comments"]'
+  );
+
+  for (const form of candidates) {
+    if (
+      form.closest('.review-thread-component, .js-resolvable-timeline-thread-container, .inline-comments')
+    ) {
+      continue;
+    }
+    const action = form.getAttribute('action') ?? '';
+    if (action.includes('review_comment')) continue;
+    const data = extractFormData(form, origin);
+    if (data && data.fields['authenticity_token']) {
+      return data;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Extracts an authenticated inline review-comment creation form (and its per-form CSRF token)
+ * from /pull/{id}/files (checking live forms and <template> blocks).
+ */
+export function extractInlineCommentForm(
+  doc: Document,
+  origin?: string
+): FormActionData | undefined {
+  const directForm = doc.querySelector<HTMLFormElement>(
+    'form[action*="review_comment/create"], form[action*="review_comment"]'
+  );
+  const directData = extractFormData(directForm, origin);
+  if (directData && directData.fields['authenticity_token']) {
+    return directData;
+  }
+
+  const templates = doc.querySelectorAll<HTMLTemplateElement>('template');
+  for (const tpl of templates) {
+    const html = tpl.innerHTML;
+    if (!html || !html.includes('review_comment')) continue;
+    const fragDoc = new DOMParser().parseFromString(html, 'text/html');
+    const form = fragDoc.querySelector<HTMLFormElement>('form[action*="review_comment"]');
+    const data = extractFormData(form, origin);
+    if (data && data.fields['authenticity_token']) {
+      return data;
+    }
+  }
+
+  return undefined;
 }
 
 /**

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parsePrUrl } from '../adapter/url';
 import type { PrContext } from '../types/pr';
 import { App } from './App';
+import { attachShadowKeyboardIsolation } from './keyboardIsolation';
 import stylesText from './styles.css?inline';
 
 const LAUNCH_BUTTON_ID = 'vso-pr-viewer-launch-btn';
@@ -11,6 +12,7 @@ const SHADOW_HOST_ID = 'vso-pr-viewer-shadow-host';
 let currentContext: PrContext | null = null;
 let overlayOpen = false;
 let shadowRootMount: Root | null = null;
+let detachKeyboardIsolation: (() => void) | null = null;
 
 function removeLaunchButton(): void {
   document.getElementById(LAUNCH_BUTTON_ID)?.remove();
@@ -18,6 +20,10 @@ function removeLaunchButton(): void {
 
 function closeOverlay(): void {
   overlayOpen = false;
+  if (detachKeyboardIsolation) {
+    detachKeyboardIsolation();
+    detachKeyboardIsolation = null;
+  }
   if (shadowRootMount) {
     shadowRootMount.unmount();
     shadowRootMount = null;
@@ -42,6 +48,8 @@ function openOverlay(context: PrContext): void {
   const mountEl = document.createElement('div');
   shadow.appendChild(mountEl);
 
+  detachKeyboardIsolation = attachShadowKeyboardIsolation(shadow, closeOverlay);
+
   document.documentElement.style.overflow = 'hidden';
 
   shadowRootMount = createRoot(mountEl);
@@ -60,7 +68,7 @@ function injectLaunchButton(context: PrContext): void {
   button.id = LAUNCH_BUTTON_ID;
   button.type = 'button';
   button.textContent = 'ADO PR View';
-  button.title = 'Review this Pull Request in Azure DevOps UX (uses current browser session)';
+  button.title = 'Review this Pull Request in an Azure DevOps styled PR UX (uses current browser session)';
 
   button.addEventListener('click', (event) => {
     event.preventDefault();

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "VSO PR Viewer for GitHub",
+  "name": "DevOps PR Viewer for GitHub",
   "version": "0.1.0",
-  "description": "Review GitHub pull requests using an Azure DevOps Pull Request UX by reusing your active browser session.",
+  "description": "Review GitHub pull requests using an Azure DevOps styled PR UX by reusing your active browser session.",
   "permissions": ["storage", "scripting"],
   "host_permissions": [
     "https://github.com/*",
@@ -19,7 +19,7 @@
   },
   "action": {
     "default_popup": "src/popup/index.html",
-    "default_title": "VSO PR Viewer for GitHub"
+    "default_title": "DevOps PR Viewer for GitHub"
   },
   "content_scripts": [
     {

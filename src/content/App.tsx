@@ -1,17 +1,32 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   clearFileDiffCache,
+  createGeneralPrComment,
+  createInlineComment,
   loadFileDiffContent,
   loadPrSnapshot,
+  replyToReviewThread,
   SsoSessionError,
+  toggleResolveThread,
 } from '../adapter/githubSessionAdapter';
-import type { FileDiffContent, PrContext, PrSnapshot } from '../types/pr';
-import { buildFileTree, flattenTreeFiles } from './treeUtils';
-import { FileTree } from './components/FileTree';
+import type { DiffFile, FileDiffContent, PrContext, PrSnapshot, ReviewThread } from '../types/pr';
+import { buildFileTree, flattenTreeFiles, getFilesUnderFolder } from './treeUtils';
+import { FileTree, type TreeSelection } from './components/FileTree';
 import {
   CodeMirrorDiffViewer,
   type DiffViewMode,
 } from './components/CodeMirrorDiffViewer';
+import { FolderDiffViewer } from './components/FolderDiffViewer';
+import { OverviewCommentsTab } from './components/OverviewCommentsTab';
+import {
+  detectGitHubTheme,
+  observeGitHubTheme,
+  readThemePreference,
+  resolveTheme,
+  writeThemePreference,
+  type ResolvedTheme,
+  type ThemePreference,
+} from './theme';
 
 interface AppProps {
   context: PrContext;
@@ -47,19 +62,28 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
   const [error, setError] = useState<string | null>(null);
   const [ssoBanner, setSsoBanner] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'files' | 'diagnostics'>('files');
+  const [activeTab, setActiveTab] = useState<'files' | 'overview' | 'diagnostics'>('files');
   const [filterText, setFilterText] = useState('');
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selection, setSelection] = useState<TreeSelection | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   const [viewedFiles, setViewedFiles] = useState<Set<string>>(() =>
     readViewedFromStorage(context.url)
   );
 
-  // Layout & diff viewer preferences
+  // Layout, theme & diff viewer preferences
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() =>
+    readThemePreference()
+  );
+  const [githubTheme, setGithubTheme] = useState<ResolvedTheme>(() =>
+    detectGitHubTheme(document)
+  );
+  const resolvedTheme = resolveTheme(themePreference, githubTheme);
+
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [viewMode, setViewMode] = useState<DiffViewMode>('split');
-  const [collapseUnchanged, setCollapseUnchanged] = useState(true);
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [collapseUnchanged, setCollapseUnchanged] = useState(false);
   const [wordWrap, setWordWrap] = useState(false);
   const [showResolvedThreads, setShowResolvedThreads] = useState(true);
 
@@ -71,6 +95,7 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
   }>({ loading: false, content: null, error: null });
 
   const draggingRef = useRef(false);
+  const loadedFilePathRef = useRef<string | null>(null);
 
   const loadData = async (forceRefresh = false) => {
     setLoading(true);
@@ -86,20 +111,32 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
         setSsoBanner(data.ssoMessage);
       }
       if (data.files.length > 0) {
-        const ordered = flattenTreeFiles(buildFileTree(data.files));
-        setSelectedPath((prev) =>
-          prev && data.files.some((f) => f.path === prev)
-            ? prev
-            : (ordered[0]?.path ?? data.files[0].path)
-        );
+        setSelection((prev) => {
+          if (prev?.kind === 'file' && data.files.some((f) => f.path === prev.path)) {
+            return prev;
+          }
+          if (prev?.kind === 'folder') {
+            return prev;
+          }
+          return { kind: 'folder', path: '' };
+        });
       } else {
-        setSelectedPath(null);
+        setSelection(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    return observeGitHubTheme(setGithubTheme);
+  }, []);
+
+  const handleThemePreferenceChange = (next: ThemePreference) => {
+    setThemePreference(next);
+    writeThemePreference(next);
   };
 
   useEffect(() => {
@@ -122,9 +159,17 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
   const orderedFiles = useMemo(() => flattenTreeFiles(fileTree), [fileTree]);
 
   const selectedFile = useMemo(
-    () => snapshot?.files.find((f) => f.path === selectedPath) ?? null,
-    [snapshot, selectedPath]
+    () =>
+      selection?.kind === 'file'
+        ? (snapshot?.files.find((f) => f.path === selection.path) ?? null)
+        : null,
+    [snapshot, selection]
   );
+
+  const selectedFolderFiles = useMemo(() => {
+    if (selection?.kind !== 'folder') return [];
+    return getFilesUnderFolder(fileTree, selection.path);
+  }, [fileTree, selection]);
 
   const selectedFileIndex = useMemo(() => {
     if (!selectedFile) return -1;
@@ -134,16 +179,21 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
   // Lazy-load full before/after blobs whenever the selected file changes
   useEffect(() => {
     if (!snapshot || !selectedFile) {
+      loadedFilePathRef.current = null;
       setFileContentState({ loading: false, content: null, error: null });
       return;
     }
 
     let cancelled = false;
-    setFileContentState({ loading: true, content: null, error: null });
+    const isSameFile = loadedFilePathRef.current === selectedFile.path;
+    if (!isSameFile) {
+      setFileContentState({ loading: true, content: null, error: null });
+    }
 
     loadFileDiffContent(context, snapshot.metadata, selectedFile)
       .then((content) => {
         if (!cancelled) {
+          loadedFilePathRef.current = selectedFile.path;
           setFileContentState({ loading: false, content, error: null });
         }
       })
@@ -227,9 +277,72 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
 
   const totalAdditions = snapshot?.files.reduce((sum, f) => sum + f.additions, 0) ?? 0;
   const totalDeletions = snapshot?.files.reduce((sum, f) => sum + f.deletions, 0) ?? 0;
+  const totalCommentItems =
+    (snapshot?.threads.length ?? 0) + (snapshot?.conversationComments.length ?? 0);
+
+  const handleCreateInlineComment = async (
+    file: DiffFile,
+    line: number,
+    side: 'left' | 'right',
+    body: string,
+    startLine?: number
+  ) => {
+    if (!snapshot) return;
+    try {
+      await createInlineComment(snapshot, { file, line, startLine, side, body });
+      await loadData(false);
+    } catch (err) {
+      if (err instanceof SsoSessionError) {
+        setSsoBanner(err.message);
+      }
+      throw err;
+    }
+  };
+
+  const handleReplyThread = async (thread: ReviewThread, body: string) => {
+    try {
+      await replyToReviewThread(thread, body);
+      await loadData(false);
+    } catch (err) {
+      if (err instanceof SsoSessionError) {
+        setSsoBanner(err.message);
+      }
+      throw err;
+    }
+  };
+
+  const handleToggleResolve = async (thread: ReviewThread) => {
+    try {
+      await toggleResolveThread(thread);
+      await loadData(false);
+    } catch (err) {
+      if (err instanceof SsoSessionError) {
+        setSsoBanner(err.message);
+      }
+      throw err;
+    }
+  };
+
+  const handleCreateGeneralComment = async (body: string) => {
+    if (!snapshot) return;
+    try {
+      await createGeneralPrComment(snapshot, body);
+      await loadData(false);
+    } catch (err) {
+      if (err instanceof SsoSessionError) {
+        setSsoBanner(err.message);
+      }
+      throw err;
+    }
+  };
 
   return (
-    <div className="ado-shell" role="dialog" aria-label="Azure DevOps PR View">
+    <div
+      className="ado-shell"
+      data-theme={resolvedTheme}
+      role="dialog"
+      aria-label="Azure DevOps styled PR View"
+    >
       <header className="ado-header">
         <div className="ado-header-left">
           <div className="ado-title-row">
@@ -265,6 +378,19 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
           </div>
         </div>
         <div className="ado-header-actions">
+          <select
+            className="ado-select"
+            aria-label="Color theme"
+            title="Color theme (Auto follows GitHub's active theme)"
+            value={themePreference}
+            onChange={(e) => handleThemePreferenceChange(e.target.value as ThemePreference)}
+          >
+            <option value="auto">
+              Theme: Auto ({githubTheme === 'dark' ? 'Dark' : 'Light'})
+            </option>
+            <option value="light">Theme: Light</option>
+            <option value="dark">Theme: Dark</option>
+          </select>
           <button
             type="button"
             className="ado-btn"
@@ -307,6 +433,13 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
         )}
         <button
           type="button"
+          className={`ado-tab ${activeTab === 'overview' ? 'ado-tab-active' : ''}`}
+          onClick={() => setActiveTab('overview')}
+        >
+          Overview &amp; Comments ({totalCommentItems})
+        </button>
+        <button
+          type="button"
           className={`ado-tab ${activeTab === 'files' ? 'ado-tab-active' : ''}`}
           onClick={() => setActiveTab('files')}
         >
@@ -331,15 +464,29 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
         <div className="ado-empty">Loading PR via active browser session...</div>
       )}
 
+      {!error && snapshot && activeTab === 'overview' && (
+        <OverviewCommentsTab
+          snapshot={snapshot}
+          onJumpToFile={(filePath) => {
+            setSelection({ kind: 'file', path: filePath });
+            setActiveTab('files');
+          }}
+          onReplyThread={handleReplyThread}
+          onToggleResolve={handleToggleResolve}
+          onCreateGeneralComment={handleCreateGeneralComment}
+        />
+      )}
+
       {!error && snapshot && activeTab === 'files' && (
         <div className="ado-body">
           {!sidebarCollapsed && (
             <>
               <aside className="ado-sidebar" style={{ width: `${sidebarWidth}px` }}>
                 <FileTree
+                  rootLabel={context.repo}
                   tree={fileTree}
                   totalFileCount={snapshot.files.length}
-                  selectedPath={selectedPath}
+                  selection={selection}
                   filterText={filterText}
                   onFilterChange={setFilterText}
                   collapsedFolders={collapsedFolders}
@@ -348,7 +495,8 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
                   viewedFiles={viewedFiles}
                   onToggleViewed={toggleViewed}
                   threadCountsByPath={threadCountsByPath}
-                  onSelectFile={setSelectedPath}
+                  onSelectFile={(path) => setSelection({ kind: 'file', path })}
+                  onSelectFolder={(path) => setSelection({ kind: 'folder', path })}
                 />
               </aside>
               <div
@@ -362,17 +510,55 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
           )}
 
           <main className="ado-main">
-            {!selectedFile ? (
-              <div className="ado-empty">Select a file from the tree to inspect its diff.</div>
+            {selection?.kind === 'folder' ? (
+              <FolderDiffViewer
+                context={context}
+                metadata={snapshot.metadata}
+                folderPath={selection.path}
+                rootLabel={context.repo}
+                files={selectedFolderFiles}
+                allThreads={snapshot.threads}
+                theme={resolvedTheme}
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
+                splitRatio={splitRatio}
+                onSplitRatioChange={setSplitRatio}
+                wordWrap={wordWrap}
+                onWordWrapChange={setWordWrap}
+                showResolvedThreads={showResolvedThreads}
+                onShowResolvedThreadsChange={setShowResolvedThreads}
+                viewedFiles={viewedFiles}
+                onToggleViewed={toggleViewed}
+                onOpenSingleFile={(path) => setSelection({ kind: 'file', path })}
+                onSsoError={setSsoBanner}
+                onCreateComment={handleCreateInlineComment}
+                onReplyThread={handleReplyThread}
+                onToggleResolve={handleToggleResolve}
+              />
+            ) : !selectedFile ? (
+              <div className="ado-empty">Select a file or folder from the tree to inspect diffs.</div>
             ) : (
               <CodeMirrorDiffViewer
                 file={selectedFile}
+                baseLabel={
+                  snapshot.metadata.baseSha
+                    ? `${snapshot.metadata.baseRef} (${snapshot.metadata.baseSha.slice(0, 7)})`
+                    : snapshot.metadata.baseRef
+                }
+                headLabel={
+                  snapshot.metadata.headSha
+                    ? `${snapshot.metadata.headRef} (${snapshot.metadata.headSha.slice(0, 7)})`
+                    : snapshot.metadata.headRef
+                }
                 content={fileContentState.content}
                 loading={fileContentState.loading}
                 error={fileContentState.error}
                 threads={selectedFileThreads}
+                theme={resolvedTheme}
                 viewMode={viewMode}
                 onViewModeChange={setViewMode}
+                splitRatio={splitRatio}
+                onSplitRatioChange={setSplitRatio}
                 collapseUnchanged={collapseUnchanged}
                 onCollapseUnchangedChange={setCollapseUnchanged}
                 wordWrap={wordWrap}
@@ -387,14 +573,17 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
                 }
                 onPrevFile={() => {
                   if (selectedFileIndex > 0) {
-                    setSelectedPath(orderedFiles[selectedFileIndex - 1].path);
+                    setSelection({ kind: 'file', path: orderedFiles[selectedFileIndex - 1].path });
                   }
                 }}
                 onNextFile={() => {
                   if (selectedFileIndex >= 0 && selectedFileIndex < orderedFiles.length - 1) {
-                    setSelectedPath(orderedFiles[selectedFileIndex + 1].path);
+                    setSelection({ kind: 'file', path: orderedFiles[selectedFileIndex + 1].path });
                   }
                 }}
+                onCreateComment={handleCreateInlineComment}
+                onReplyThread={handleReplyThread}
+                onToggleResolve={handleToggleResolve}
               />
             )}
           </main>

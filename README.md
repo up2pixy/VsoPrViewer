@@ -1,6 +1,6 @@
-# VSO PR Viewer for GitHub (Phase 2)
+# DevOps PR Viewer for GitHub
 
-Chrome extension (Manifest V3) to review GitHub pull requests using an Azure DevOps Pull Request UX, reusing your active browser session (no PAT or OAuth pre-auth required).
+Chrome extension (Manifest V3) to review GitHub pull requests using an Azure DevOps styled PR UX, reusing your active browser session (no PAT or OAuth pre-auth required).
 
 ## Features (Phase 2)
 

@@ -4,6 +4,7 @@ import {
   buildFileTree,
   collectAllFolderPaths,
   flattenTreeFiles,
+  getFilesUnderFolder,
 } from '../src/content/treeUtils';
 
 function makeFile(path: string): DiffFile {
@@ -65,5 +66,29 @@ describe('buildFileTree', () => {
     if (tree[0].kind === 'folder') {
       expect(tree[0].children.map((c) => c.name)).toEqual(['adapter', 'content']);
     }
+  });
+
+  it('returns all files under a selected folder path (or root) in tree order', () => {
+    const files = [
+      makeFile('README.md'),
+      makeFile('src/adapter/url.ts'),
+      makeFile('src/content/components/FileTree.tsx'),
+      makeFile('src/content/App.tsx'),
+    ];
+    const tree = buildFileTree(files);
+
+    expect(getFilesUnderFolder(tree, '').map((f) => f.path)).toEqual([
+      'src/adapter/url.ts',
+      'src/content/components/FileTree.tsx',
+      'src/content/App.tsx',
+      'README.md',
+    ]);
+    expect(getFilesUnderFolder(tree, 'src/content').map((f) => f.path)).toEqual([
+      'src/content/components/FileTree.tsx',
+      'src/content/App.tsx',
+    ]);
+    expect(getFilesUnderFolder(tree, 'src/adapter').map((f) => f.path)).toEqual([
+      'src/adapter/url.ts',
+    ]);
   });
 });

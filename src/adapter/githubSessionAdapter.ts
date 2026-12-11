@@ -1,16 +1,22 @@
 import type {
+  ConversationComment,
   DiagnosticCheck,
   DiffFile,
   FileDiffContent,
+  FormActionData,
   PrContext,
   PrMetadata,
   PrSnapshot,
   RawFileResult,
   ReviewThread,
 } from '../types/pr';
-import { parseUnifiedDiff, reconstructDiffSides } from './diffParser';
+import { computeDiffPosition, parseUnifiedDiff, reconstructDiffSides } from './diffParser';
 import {
   detectSsoGate,
+  extractGeneralCommentForm,
+  extractInlineCommentForm,
+  mergeReviewThreads,
+  parseConversationCommentsFromDocument,
   parsePrMetadataFromDocument,
   parseReviewThreadsFromDocument,
 } from './htmlParser';
@@ -86,9 +92,32 @@ function encodePathSegments(value: string): string {
     .join('/');
 }
 
+async function fetchSameOriginHtml(url: string): Promise<SessionFetchResult> {
+  const start = performance.now();
+  const response = await fetch(url, {
+    credentials: 'include',
+    redirect: 'follow',
+    headers: {
+      Accept: 'text/html,application/xhtml+xml',
+    },
+  });
+  const text = await response.text();
+  const durationMs = Math.round(performance.now() - start);
+  const ssoHeader = response.headers.get('X-GitHub-SSO');
+  return {
+    text,
+    status: response.status,
+    durationMs,
+    ssoHeader,
+    finalUrl: response.url || url,
+  };
+}
+
 /**
- * Loads a complete Phase 1 PR snapshot using only the user's active browser session cookies.
- * Zero PAT or OAuth tokens required.
+ * Loads a complete PR snapshot using only the user's active browser session cookies.
+ * Fetches .diff (via background worker to bypass cross-origin redirect CORS), plus same-origin
+ * /files and /pull/{id} HTML to extract all review threads, conversation comments, and per-form
+ * CSRF tokens.
  */
 export async function loadPrSnapshot(
   context: PrContext,
@@ -98,7 +127,6 @@ export async function loadPrSnapshot(
   let ssoRequired = false;
   let ssoMessage: string | undefined;
 
-  // 1. Metadata from current DOM (if available)
   let metadata: PrMetadata = currentDocument
     ? parsePrMetadataFromDocument(currentDocument, 'dom')
     : {
@@ -117,11 +145,43 @@ export async function loadPrSnapshot(
     detail: `Title: "${metadata.title}" (${metadata.headRef} -> ${metadata.baseRef})${metadata.headSha ? `, headSha: ${metadata.headSha.slice(0, 7)}` : ''}`,
   });
 
-  // 2. Fetch PR unified diff (.diff) via active browser session
-  let files: DiffFile[] = [];
+  const domThreads = currentDocument
+    ? parseReviewThreadsFromDocument(currentDocument, context.origin)
+    : [];
+  let conversationComments: ConversationComment[] = currentDocument
+    ? parseConversationCommentsFromDocument(currentDocument)
+    : [];
+  let generalCommentForm: FormActionData | undefined = currentDocument
+    ? extractGeneralCommentForm(currentDocument, context.origin)
+    : undefined;
+  let inlineCommentForm: FormActionData | undefined = currentDocument
+    ? extractInlineCommentForm(currentDocument, context.origin)
+    : undefined;
+
+  const currentPath =
+    typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') : '';
+  const prBasePath = `/${context.owner}/${context.repo}/pull/${context.prNumber}`;
+  const isOnFilesTab = currentPath === `${prBasePath}/files` || currentPath === `${prBasePath}/changes`;
+  const isOnConversationTab = currentPath === prBasePath;
+
   const diffUrl = `${context.url}.diff`;
-  try {
-    const res = await fetchWithSession(diffUrl);
+  const filesPageUrl = `${context.url}/files`;
+  const conversationUrl = context.url;
+
+  // Run .diff, /files HTML, and /pull/{id} Conversation HTML fetches in parallel
+  const [diffSettled, filesSettled, convSettled] = await Promise.allSettled([
+    fetchWithSession(diffUrl),
+    isOnFilesTab && inlineCommentForm && metadata.headSha
+      ? Promise.resolve(null)
+      : fetchSameOriginHtml(filesPageUrl),
+    isOnConversationTab && generalCommentForm
+      ? Promise.resolve(null)
+      : fetchSameOriginHtml(conversationUrl),
+  ]);
+
+  let files: DiffFile[] = [];
+  if (diffSettled.status === 'fulfilled') {
+    const res = diffSettled.value;
     if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
       ssoRequired = true;
       ssoMessage = `SAML SSO re-authentication required (HTTP ${res.status} on ${diffUrl}).`;
@@ -147,85 +207,389 @@ export async function loadPrSnapshot(
         durationMs: res.durationMs,
       });
     }
-  } catch (err) {
+  } else {
     diagnostics.push({
       name: 'Session Diff (.diff)',
       status: 'error',
-      detail: err instanceof Error ? err.message : String(err),
+      detail:
+        diffSettled.reason instanceof Error
+          ? diffSettled.reason.message
+          : String(diffSettled.reason),
     });
   }
 
-  // 3. Extract review threads (try current DOM first, then fetch /files if needed or if headSha missing)
-  let threads: ReviewThread[] = currentDocument
-    ? parseReviewThreadsFromDocument(currentDocument)
-    : [];
-
-  const needsFilesPageFetch = !metadata.headSha || threads.length === 0;
-  if (needsFilesPageFetch && !ssoRequired) {
-    const filesPageUrl = `${context.url}/files`;
-    try {
-      const res = await fetchWithSession(filesPageUrl);
-      if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
-        ssoRequired = true;
-        ssoMessage = `SAML SSO re-authentication required (HTTP ${res.status} on ${filesPageUrl}).`;
-        diagnostics.push({
-          name: 'Files Page HTML (/files)',
-          status: 'error',
-          detail: ssoMessage,
-          durationMs: res.durationMs,
-        });
-      } else if (res.status >= 200 && res.status < 300) {
-        const parsedDoc = new DOMParser().parseFromString(res.text, 'text/html');
-        const filesMeta = parsePrMetadataFromDocument(parsedDoc, 'fetched-html');
-        if (!metadata.headSha && filesMeta.headSha) {
-          metadata = { ...metadata, headSha: filesMeta.headSha, baseSha: metadata.baseSha ?? filesMeta.baseSha };
-        }
-        if (!metadata.csrfToken && filesMeta.csrfToken) {
-          metadata = { ...metadata, csrfToken: filesMeta.csrfToken };
-        }
-        const fetchedThreads = parseReviewThreadsFromDocument(parsedDoc);
-        if (fetchedThreads.length > threads.length) {
-          threads = fetchedThreads;
-        }
-        diagnostics.push({
-          name: 'Files Page HTML (/files)',
-          status: 'ok',
-          detail: `Parsed ${threads.length} thread(s)${metadata.headSha ? `, headSha: ${metadata.headSha.slice(0, 7)}` : ', headSha not found'}`,
-          durationMs: res.durationMs,
-        });
-      } else {
-        diagnostics.push({
-          name: 'Files Page HTML (/files)',
-          status: 'warning',
-          detail: `HTTP ${res.status} fetching ${filesPageUrl}`,
-          durationMs: res.durationMs,
-        });
+  let filesThreads: ReviewThread[] = [];
+  if (filesSettled.status === 'fulfilled' && filesSettled.value) {
+    const res = filesSettled.value;
+    if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
+      ssoRequired = true;
+      ssoMessage = `SAML SSO re-authentication required (HTTP ${res.status} on ${filesPageUrl}).`;
+      diagnostics.push({
+        name: 'Files Page HTML (/files)',
+        status: 'error',
+        detail: ssoMessage,
+        durationMs: res.durationMs,
+      });
+    } else if (res.status >= 200 && res.status < 300) {
+      const parsedDoc = new DOMParser().parseFromString(res.text, 'text/html');
+      const filesMeta = parsePrMetadataFromDocument(parsedDoc, 'fetched-html');
+      if (!metadata.headSha && filesMeta.headSha) {
+        metadata = {
+          ...metadata,
+          headSha: filesMeta.headSha,
+          baseSha: metadata.baseSha ?? filesMeta.baseSha,
+        };
       }
-    } catch (err) {
+      if (!metadata.csrfToken && filesMeta.csrfToken) {
+        metadata = { ...metadata, csrfToken: filesMeta.csrfToken };
+      }
+      filesThreads = parseReviewThreadsFromDocument(parsedDoc, context.origin);
+      inlineCommentForm =
+        inlineCommentForm ?? extractInlineCommentForm(parsedDoc, context.origin);
+      diagnostics.push({
+        name: 'Files Page HTML (/files)',
+        status: 'ok',
+        detail: `Parsed ${filesThreads.length} inline thread(s)${metadata.headSha ? `, headSha: ${metadata.headSha.slice(0, 7)}` : ''}`,
+        durationMs: res.durationMs,
+      });
+    } else {
       diagnostics.push({
         name: 'Files Page HTML (/files)',
         status: 'warning',
-        detail: err instanceof Error ? err.message : String(err),
+        detail: `HTTP ${res.status} fetching ${filesPageUrl}`,
+        durationMs: res.durationMs,
       });
     }
-  } else {
+  } else if (filesSettled.status === 'rejected') {
     diagnostics.push({
-      name: 'Review Threads (DOM)',
-      status: 'ok',
-      detail: `Parsed ${threads.length} thread(s) from current DOM`,
+      name: 'Files Page HTML (/files)',
+      status: 'warning',
+      detail:
+        filesSettled.reason instanceof Error
+          ? filesSettled.reason.message
+          : String(filesSettled.reason),
     });
   }
+
+  let convThreads: ReviewThread[] = [];
+  if (convSettled.status === 'fulfilled' && convSettled.value) {
+    const res = convSettled.value;
+    if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
+      ssoRequired = true;
+      ssoMessage = `SAML SSO re-authentication required (HTTP ${res.status} on ${conversationUrl}).`;
+      diagnostics.push({
+        name: 'Conversation HTML',
+        status: 'error',
+        detail: ssoMessage,
+        durationMs: res.durationMs,
+      });
+    } else if (res.status >= 200 && res.status < 300) {
+      const parsedDoc = new DOMParser().parseFromString(res.text, 'text/html');
+      const convMeta = parsePrMetadataFromDocument(parsedDoc, 'fetched-html');
+      if (!metadata.descriptionText && convMeta.descriptionText) {
+        metadata = { ...metadata, descriptionText: convMeta.descriptionText };
+      }
+      if (!metadata.baseSha && convMeta.baseSha) {
+        metadata = { ...metadata, baseSha: convMeta.baseSha };
+      }
+      if (!metadata.headSha && convMeta.headSha) {
+        metadata = { ...metadata, headSha: convMeta.headSha };
+      }
+      convThreads = parseReviewThreadsFromDocument(parsedDoc, context.origin);
+      const parsedConvComments = parseConversationCommentsFromDocument(parsedDoc);
+      if (parsedConvComments.length > conversationComments.length) {
+        conversationComments = parsedConvComments;
+      }
+      generalCommentForm =
+        generalCommentForm ?? extractGeneralCommentForm(parsedDoc, context.origin);
+      diagnostics.push({
+        name: 'Conversation HTML',
+        status: 'ok',
+        detail: `Parsed ${conversationComments.length} general comment(s), ${convThreads.length} timeline thread(s)`,
+        durationMs: res.durationMs,
+      });
+    }
+  } else if (convSettled.status === 'rejected') {
+    diagnostics.push({
+      name: 'Conversation HTML',
+      status: 'warning',
+      detail:
+        convSettled.reason instanceof Error
+          ? convSettled.reason.message
+          : String(convSettled.reason),
+    });
+  }
+
+  const threads = mergeReviewThreads([filesThreads, domThreads, convThreads]);
 
   return {
     context,
     metadata,
     files,
     threads,
+    conversationComments,
+    generalCommentForm,
+    inlineCommentForm,
     ssoRequired,
     ssoMessage,
     diagnostics,
     loadedAt: new Date().toISOString(),
   };
+}
+
+async function submitSameOriginForm(
+  actionUrl: string,
+  fields: Record<string, string>
+): Promise<{ status: number; text: string }> {
+  const formData = new FormData();
+  for (const [key, value] of Object.entries(fields)) {
+    formData.append(key, value);
+  }
+
+  const response = await fetch(actionUrl, {
+    method: 'POST',
+    credentials: 'include',
+    redirect: 'follow',
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json, text/html, */*',
+    },
+    body: formData,
+  });
+
+  const text = await response.text();
+  const ssoHeader = response.headers.get('X-GitHub-SSO');
+  if (detectSsoGate(response.status, text, ssoHeader)) {
+    throw new SsoSessionError(`SAML SSO re-authentication required (HTTP ${response.status}).`);
+  }
+
+  if (response.status < 200 || response.status >= 300) {
+    let reason = `HTTP ${response.status}`;
+    try {
+      const parsed = JSON.parse(text) as { message?: string; errors?: string[] };
+      if (parsed.message) reason = `${reason}: ${parsed.message}`;
+      else if (Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+        reason = `${reason}: ${parsed.errors.join(', ')}`;
+      }
+    } catch {
+      const compact = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      if (compact) reason = `${reason}: ${compact.slice(0, 140)}`;
+    }
+    throw new Error(reason);
+  }
+
+  return { status: response.status, text };
+}
+
+/**
+ * Dynamically fetches GitHub's inline review-comment creation form fragment for a specific line
+ * so we get a fresh per-form CSRF token and exact hidden fields.
+ */
+async function fetchInlineCommentFormForLine(
+  context: PrContext,
+  metadata: PrMetadata,
+  path: string,
+  line: number,
+  side: 'left' | 'right',
+  position: number | null,
+  startLine?: number | null
+): Promise<FormActionData | undefined> {
+  const params = new URLSearchParams({
+    path,
+    line: String(line),
+    side,
+  });
+  if (startLine !== null && startLine !== undefined && startLine < line) {
+    params.set('start_line', String(startLine));
+    params.set('start_side', side);
+  }
+  if (position !== null) params.set('position', String(position));
+  if (metadata.baseSha) params.set('comparison_start_oid', metadata.baseSha);
+  if (metadata.headSha) params.set('comparison_end_oid', metadata.headSha);
+
+  const formUrls = [
+    `${context.url}/review_comment/form?${params.toString()}`,
+    `${context.url}/review_comment/new?${params.toString()}`,
+  ];
+
+  for (const url of formUrls) {
+    try {
+      const res = await fetch(url, {
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'text/html' },
+      });
+      if (!res.ok) continue;
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const extracted = extractInlineCommentForm(doc, context.origin);
+      if (extracted) return extracted;
+    } catch {
+      // Try next fallback
+    }
+  }
+  return undefined;
+}
+
+export interface CreateInlineCommentInput {
+  file: DiffFile;
+  line: number;
+  startLine?: number;
+  side: 'left' | 'right';
+  body: string;
+}
+
+/**
+ * Posts a new single-line or multi-line inline diff comment using only the active browser
+ * session + per-form CSRF token.
+ */
+export async function createInlineComment(
+  snapshot: PrSnapshot,
+  input: CreateInlineCommentInput
+): Promise<void> {
+  const body = input.body.trim();
+  if (!body) {
+    throw new Error('Comment cannot be empty.');
+  }
+
+  const endLine =
+    input.startLine !== undefined ? Math.max(input.startLine, input.line) : input.line;
+  const startLine =
+    input.startLine !== undefined && input.startLine !== input.line
+      ? Math.min(input.startLine, input.line)
+      : null;
+
+  const position = computeDiffPosition(input.file, endLine, input.side);
+
+  // 1. Try fetching the live form fragment for this exact line/range (freshest per-form CSRF token)
+  let form = await fetchInlineCommentFormForLine(
+    snapshot.context,
+    snapshot.metadata,
+    input.file.path,
+    endLine,
+    input.side,
+    position,
+    startLine
+  );
+
+  // 2. Fall back to pre-extracted inline form template from /files
+  if (!form && snapshot.inlineCommentForm) {
+    form = {
+      action: snapshot.inlineCommentForm.action,
+      method: snapshot.inlineCommentForm.method,
+      fields: { ...snapshot.inlineCommentForm.fields },
+    };
+  }
+
+  // 3. Fall back to an existing thread's review_comment/create form (strip reply-specific fields)
+  if (!form) {
+    const templateThread = snapshot.threads.find(
+      (t) => t.replyForm && t.replyForm.action.includes('review_comment')
+    );
+    if (templateThread?.replyForm) {
+      const cloned = { ...templateThread.replyForm.fields };
+      delete cloned['in_reply_to'];
+      delete cloned['pull_request_review_id'];
+      form = {
+        action: templateThread.replyForm.action,
+        method: templateThread.replyForm.method,
+        fields: cloned,
+      };
+    }
+  }
+
+  if (!form || !form.fields['authenticity_token']) {
+    throw new Error(
+      'Could not locate GitHub inline comment CSRF form on this PR. Open the GitHub Files Changed tab once or verify you have comment permissions.'
+    );
+  }
+
+  const fields: Record<string, string> = {
+    ...form.fields,
+    path: input.file.path,
+    line: String(endLine),
+    side: input.side,
+    start_line: startLine !== null ? String(startLine) : '',
+    start_side: startLine !== null ? input.side : '',
+    'comment[body]': body,
+    single_comment: '1',
+  };
+  if (position !== null) {
+    fields['position'] = String(position);
+  }
+  if (snapshot.metadata.baseSha && !fields['comparison_start_oid']) {
+    fields['comparison_start_oid'] = snapshot.metadata.baseSha;
+  }
+  if (snapshot.metadata.headSha && !fields['comparison_end_oid']) {
+    fields['comparison_end_oid'] = snapshot.metadata.headSha;
+  }
+
+  await submitSameOriginForm(form.action, fields);
+}
+
+/**
+ * Replies to an existing inline review thread using the thread's extracted reply form & CSRF token.
+ */
+export async function replyToReviewThread(
+  thread: ReviewThread,
+  bodyText: string
+): Promise<void> {
+  const body = bodyText.trim();
+  if (!body) {
+    throw new Error('Reply cannot be empty.');
+  }
+  if (!thread.replyForm || !thread.replyForm.fields['authenticity_token']) {
+    throw new Error(
+      'Reply form token unavailable for this thread. Click Refresh to reload thread tokens.'
+    );
+  }
+
+  const fields: Record<string, string> = {
+    ...thread.replyForm.fields,
+    'comment[body]': body,
+  };
+  if (!('single_comment' in fields)) {
+    fields['single_comment'] = '1';
+  }
+
+  await submitSameOriginForm(thread.replyForm.action, fields);
+}
+
+/**
+ * Resolves or reopens an existing review thread using its extracted resolve/unresolve form.
+ */
+export async function toggleResolveThread(thread: ReviewThread): Promise<void> {
+  if (!thread.resolveForm || !thread.resolveForm.fields['authenticity_token']) {
+    throw new Error(
+      'Resolve/reopen form token unavailable for this thread. Click Refresh to reload.'
+    );
+  }
+
+  await submitSameOriginForm(thread.resolveForm.action, thread.resolveForm.fields);
+}
+
+/**
+ * Posts a general PR conversation comment using the /pull/{id} comment form & CSRF token.
+ */
+export async function createGeneralPrComment(
+  snapshot: PrSnapshot,
+  bodyText: string
+): Promise<void> {
+  const body = bodyText.trim();
+  if (!body) {
+    throw new Error('Comment cannot be empty.');
+  }
+  if (!snapshot.generalCommentForm || !snapshot.generalCommentForm.fields['authenticity_token']) {
+    throw new Error(
+      'General comment CSRF form unavailable on this PR. Check that you are signed in and the PR is not locked.'
+    );
+  }
+
+  const fields: Record<string, string> = {
+    ...snapshot.generalCommentForm.fields,
+    'comment[body]': body,
+  };
+
+  await submitSameOriginForm(snapshot.generalCommentForm.action, fields);
 }
 
 /**

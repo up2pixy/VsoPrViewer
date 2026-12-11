@@ -273,3 +273,38 @@ export function reconstructDiffSides(file: DiffFile): { original: string; modifi
     modified: modifiedLines.join('\n'),
   };
 }
+
+/**
+ * Computes GitHub's 1-based unified diff position for a given file line & side.
+ * Returns null if the line is outside all diff hunks.
+ */
+export function computeDiffPosition(
+  file: DiffFile,
+  line: number,
+  side: 'left' | 'right'
+): number | null {
+  let position = 0;
+
+  for (let hIdx = 0; hIdx < file.hunks.length; hIdx++) {
+    if (hIdx > 0) {
+      // Subsequent @@ hunk headers count as 1 position line in GitHub diffs
+      position += 1;
+    }
+    const hunk = file.hunks[hIdx];
+    for (const diffLine of hunk.lines) {
+      if (diffLine.type === 'meta') {
+        position += 1;
+        continue;
+      }
+      position += 1;
+      if (side === 'right' && diffLine.newLineNumber === line) {
+        return position;
+      }
+      if (side === 'left' && diffLine.oldLineNumber === line) {
+        return position;
+      }
+    }
+  }
+
+  return null;
+}
