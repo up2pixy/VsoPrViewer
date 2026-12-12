@@ -125,7 +125,24 @@ describe('detectSsoGate', () => {
   it('detects SSO header, 401/403 status, and SAML HTML interstitials', () => {
     expect(detectSsoGate(200, '', 'required; url=https://github.com/orgs/acme/sso')).toBe(true);
     expect(detectSsoGate(403, 'Forbidden')).toBe(true);
-    expect(detectSsoGate(200, '<form>Single sign-on via SAML</form>')).toBe(true);
+    expect(detectSsoGate(200, '<form action="/orgs/acme/sso">Single sign-on via SAML</form>')).toBe(true);
     expect(detectSsoGate(200, 'diff --git a/a b/a')).toBe(false);
+  });
+
+  it('does not treat diff or raw source containing SSO text and forms as an interstitial', () => {
+    const source = '<form action="/orgs/acme/sso">Single sign-on via SAML</form>';
+    expect(detectSsoGate(200, source, null, 'text/plain; charset=utf-8')).toBe(false);
+    expect(detectSsoGate(200, `diff --git a/auth.html b/auth.html\n+${source}`)).toBe(false);
+    expect(detectSsoGate(200, `<html><form>${source.replace(/</g, '&lt;')}</form></html>`, null, 'text/html'))
+      .toBe(false);
+  });
+
+  it('still recognizes real SSO headers and HTML gates', () => {
+    expect(detectSsoGate(200, 'diff --git a/a b/a', 'required; url=https://github.com/sso', 'text/plain'))
+      .toBe(true);
+    expect(detectSsoGate(200, '<!doctype html><title>Single sign-on to Acme</title><form></form>', null, 'text/html; charset=utf-8'))
+      .toBe(true);
+    expect(detectSsoGate(200, '<html><form action="/saml/consume"></form></html>', null, 'application/xhtml+xml'))
+      .toBe(true);
   });
 });

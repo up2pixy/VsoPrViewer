@@ -17,6 +17,34 @@ const CTX: PrContext = {
   url: 'https://contoso.ghe.com/team/app/pull/12',
 };
 
+describe('loadPrSnapshot SSO detection', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('loads diffs containing SAML and form source instead of reporting HTTP 200 as SSO', async () => {
+    const diff = `diff --git a/auth.html b/auth.html
+--- a/auth.html
++++ b/auth.html
+@@ -1 +1 @@
+-old
++<form action="/orgs/acme/sso">Single sign-on via SAML</form>
+`;
+    vi.stubGlobal('chrome', { runtime: { sendMessage: vi.fn().mockResolvedValue({
+      ok: true, status: 200, text: diff, ssoHeader: null,
+      contentType: 'text/plain; charset=utf-8', finalUrl: `${CTX.url}.diff`, durationMs: 1,
+    }) } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      '<html><form action="/comment"></form><pre>Single sign-on via SAML</pre></html>',
+      { status: 200, headers: { 'Content-Type': 'text/html' } }
+    )));
+    const snapshot = await loadPrSnapshot(CTX);
+    expect(snapshot.ssoRequired).toBe(false);
+    expect(snapshot.files).toHaveLength(1);
+    expect(snapshot.files[0].path).toBe('auth.html');
+    expect(snapshot.diagnostics.find((check) => check.name === 'Session Diff (.diff)')?.status)
+      .toBe('ok');
+  });
+});
+
 describe('generated files', () => {
   const diff = ['dist/app.js', 'src/app.ts'].map((path) => `
 diff --git a/${path} b/${path}
@@ -118,6 +146,15 @@ describe('fetchRawFile', () => {
     vi.stubGlobal('chrome', { runtime: { sendMessage } });
 
     await expect(fetchRawFile(CTX, 'main', 'README.md')).rejects.toBeInstanceOf(SsoSessionError);
+  });
+
+  it('uses background content type to avoid treating raw HTML source as an SSO page', async () => {
+    const content = '<html><form action="/sso">Single sign-on via SAML</form></html>';
+    vi.stubGlobal('chrome', { runtime: { sendMessage: vi.fn().mockResolvedValue({
+      ok: true, status: 200, text: content, ssoHeader: null, contentType: 'text/plain',
+      finalUrl: `${CTX.origin}/team/app/raw/main/auth.html`, durationMs: 1,
+    }) } });
+    expect((await fetchRawFile(CTX, 'main', 'auth.html')).content).toBe(content);
   });
 });
 

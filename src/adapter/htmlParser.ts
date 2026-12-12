@@ -761,15 +761,25 @@ export function extractInlineCommentForm(
 /**
  * Checks if an HTTP response or HTML payload indicates a SAML SSO re-authentication gate.
  */
-export function detectSsoGate(status: number, bodyText: string, ssoHeader?: string | null): boolean {
+export function detectSsoGate(
+  status: number,
+  bodyText: string,
+  ssoHeader?: string | null,
+  contentType?: string | null
+): boolean {
   if (ssoHeader && ssoHeader.toLowerCase().includes('required')) {
     return true;
   }
   if (status === 401 || status === 403) {
     return true;
   }
-  if (/single sign-on/i.test(bodyText) && /saml/i.test(bodyText) && /<form/i.test(bodyText)) {
-    return true;
+  if (contentType && !/^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(contentType.trim())) {
+    return false;
   }
-  return false;
+  const trimmed = bodyText.trimStart();
+  if (!/^<(?:!doctype\s+html|html|form)\b/i.test(trimmed)) return false;
+
+  const hasSsoForm = /<form\b[^>]*\baction\s*=\s*["'][^"']*\/(?:sso|saml|sessions\/sso)(?:[/?#"'])/i.test(bodyText);
+  const hasSsoTitle = /<title\b[^>]*>[^<]*single sign-on[^<]*<\/title>/i.test(bodyText);
+  return hasSsoForm || (hasSsoTitle && /<form\b/i.test(bodyText));
 }
