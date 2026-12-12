@@ -17,6 +17,7 @@ import {
   extractInlineCommentForm,
   mergeReviewThreads,
   parseConversationCommentsFromDocument,
+  parseGeneratedFilePathsFromDocument,
   parsePrMetadataFromDocument,
   parseReviewThreadsFromDocument,
 } from './htmlParser';
@@ -219,6 +220,9 @@ export async function loadPrSnapshot(
   }
 
   let filesThreads: ReviewThread[] = [];
+  const generatedPaths = currentDocument
+    ? parseGeneratedFilePathsFromDocument(currentDocument)
+    : new Set<string>();
   if (filesSettled.status === 'fulfilled' && filesSettled.value) {
     const res = filesSettled.value;
     if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
@@ -232,6 +236,9 @@ export async function loadPrSnapshot(
       });
     } else if (res.status >= 200 && res.status < 300) {
       const parsedDoc = new DOMParser().parseFromString(res.text, 'text/html');
+      for (const path of parseGeneratedFilePathsFromDocument(parsedDoc)) {
+        generatedPaths.add(path);
+      }
       const filesMeta = parsePrMetadataFromDocument(parsedDoc, 'fetched-html');
       if (!metadata.headSha && filesMeta.headSha) {
         metadata = {
@@ -321,6 +328,9 @@ export async function loadPrSnapshot(
   }
 
   const threads = mergeReviewThreads([filesThreads, domThreads, convThreads]);
+  files = files.map((file) =>
+    generatedPaths.has(file.path) ? { ...file, isGenerated: true, hunks: [] } : file
+  );
 
   return {
     context,
@@ -645,6 +655,9 @@ export async function loadFileDiffContent(
   metadata: PrMetadata,
   file: DiffFile
 ): Promise<FileDiffContent> {
+  if (file.isGenerated) {
+    throw new Error('Generated file: diff hidden by default on GitHub.');
+  }
   const cacheKey = `${context.url}::${file.oldPath ?? ''}->${file.path}::${metadata.baseSha ?? metadata.baseRef}::${metadata.headSha ?? metadata.headRef}`;
   const cached = fileDiffCache.get(cacheKey);
   if (cached) {

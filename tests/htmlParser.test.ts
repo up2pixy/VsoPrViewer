@@ -1,9 +1,45 @@
 import { describe, expect, it } from 'vitest';
 import {
   detectSsoGate,
+  parseGeneratedFilePathsFromDocument,
   parsePrMetadataFromDocument,
   parseReviewThreadsFromDocument,
 } from '../src/adapter/htmlParser';
+
+describe('parseGeneratedFilePathsFromDocument', () => {
+  it('reads classic generated-file markers without guessing from filenames or collapsed state', () => {
+    const doc = new DOMParser().parseFromString(`
+      <div class="file" data-path="dist/app.js" data-generated="true"></div>
+      <div class="file"><div class="file-header" data-path="generated/types.ts" data-generated="true"></div></div>
+      <div class="file" data-path="dist/manual.js" data-generated="false"></div>
+      <div class="file" data-path="package-lock.json" data-collapsed="true"></div>
+    `, 'text/html');
+    expect([...parseGeneratedFilePathsFromDocument(doc)]).toEqual([
+      'dist/app.js',
+      'generated/types.ts',
+    ]);
+  });
+
+  it('reads generated diff entries from React payloads and ignores malformed scripts', () => {
+    const doc = new DOMParser().parseFromString(`
+      <script type="application/json">{"isGenerated":</script>
+      <script type="application/json">${JSON.stringify({
+        payload: {
+          diffEntries: [
+            { path: 'dist/new.js', isGenerated: true },
+            { diffEntry: { path: 'generated/legacy.js', is_generated: true } },
+            { path: 'dist/manual.js', isGenerated: false },
+            { path: 'src/app.ts' },
+          ],
+        },
+      })}</script>
+    `, 'text/html');
+    expect([...parseGeneratedFilePathsFromDocument(doc)]).toEqual([
+      'dist/new.js',
+      'generated/legacy.js',
+    ]);
+  });
+});
 
 describe('parsePrMetadataFromDocument', () => {
   it('extracts title, state, author, refs, SHAs, and CSRF token from GitHub PR HTML', () => {

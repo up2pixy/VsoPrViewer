@@ -11,6 +11,46 @@ function cleanText(value: string | null | undefined): string {
   return (value ?? '').replace(/\s+/g, ' ').trim();
 }
 
+export function parseGeneratedFilePathsFromDocument(doc: Document): Set<string> {
+  const paths = new Set<string>();
+  for (const element of doc.querySelectorAll('[data-generated="true"]')) {
+    const file = element.closest('.file') ?? element;
+    const path =
+      element.getAttribute('data-path') ??
+      file.getAttribute('data-path') ??
+      file.querySelector('[data-path]')?.getAttribute('data-path') ??
+      file.querySelector('[data-tagsearch-path]')?.getAttribute('data-tagsearch-path');
+    if (path) paths.add(path);
+  }
+
+  const visit = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    if (typeof obj.path === 'string' && (obj.isGenerated === true || obj.is_generated === true)) {
+      paths.add(obj.path);
+    }
+    Object.values(obj).forEach(visit);
+  };
+
+  for (const script of doc.querySelectorAll('script[type="application/json"]')) {
+    const text = script.textContent;
+    if (!text || (!text.includes('isGenerated') && !text.includes('is_generated'))) continue;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      // Non-payload scripts may contain malformed JSON.
+      continue;
+    }
+    visit(payload);
+  }
+  return paths;
+}
+
 function parseStateText(raw: string): PrState {
   const lower = raw.toLowerCase();
   if (lower.includes('draft')) return 'draft';

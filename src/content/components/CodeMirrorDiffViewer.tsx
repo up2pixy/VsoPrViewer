@@ -187,7 +187,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !content || file.isBinary) {
+    if (!host || !content || file.isBinary || file.isGenerated) {
       activeEditorRef.current = null;
       setScrollElement(null);
       setChunkCount(0);
@@ -337,6 +337,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
   }, [
     file.path,
     file.isBinary,
+    file.isGenerated,
     content,
     theme,
     viewMode,
@@ -509,7 +510,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
         </div>
       )}
 
-      {viewMode === 'split' && !file.isBinary && !loading && !error && content && (
+      {viewMode === 'split' && !file.isBinary && !file.isGenerated && !loading && !error && content && (
         <div className="ado-split-subheader">
           <div className="ado-split-pane-label">
             <span className="ado-pane-tag ado-pane-tag-base">Original</span>
@@ -529,7 +530,9 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
       )}
 
       <div className="ado-editor-stage">
-        {file.isBinary ? (
+        {file.isGenerated ? (
+          <div className="ado-empty">Generated file. Diff hidden by default on GitHub.</div>
+        ) : file.isBinary ? (
           <div className="ado-empty">Binary file changed ({file.status}).</div>
         ) : loading ? (
           <div className="ado-empty">Loading file content via browser session...</div>

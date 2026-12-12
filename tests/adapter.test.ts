@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchRawFile, SsoSessionError } from '../src/adapter/githubSessionAdapter';
+import {
+  clearFileDiffCache,
+  fetchRawFile,
+  loadFileDiffContent,
+  loadPrSnapshot,
+  SsoSessionError,
+} from '../src/adapter/githubSessionAdapter';
 import { extractCommitShas } from '../src/adapter/htmlParser';
-import type { PrContext } from '../src/types/pr';
+import type { DiffFile, PrContext, PrMetadata } from '../src/types/pr';
 
 const CTX: PrContext = {
   origin: 'https://contoso.ghe.com',
@@ -10,6 +16,70 @@ const CTX: PrContext = {
   prNumber: 12,
   url: 'https://contoso.ghe.com/team/app/pull/12',
 };
+
+describe('generated files', () => {
+  const diff = ['dist/app.js', 'src/app.ts'].map((path) => `
+diff --git a/${path} b/${path}
+--- a/${path}
++++ b/${path}
+@@ -1 +1 @@
+-old
++new
+`).join('');
+
+  afterEach(() => {
+    clearFileDiffCache();
+    vi.unstubAllGlobals();
+  });
+
+  it('honors fetched GitHub metadata, keeping generated files and stats but dropping their hunks', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => new Response(
+      url.endsWith('.diff') ? diff : url.endsWith('/files')
+        ? '<div class="file" data-path="dist/app.js" data-generated="true"></div>'
+        : '',
+      { status: 200 }
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const snapshot = await loadPrSnapshot(CTX);
+    expect(snapshot.files[0]).toMatchObject({
+      path: 'dist/app.js', isGenerated: true, additions: 1, deletions: 1, hunks: [],
+    });
+    expect(snapshot.files[1].isGenerated).toBeUndefined();
+    expect(snapshot.files[1].hunks).toHaveLength(1);
+  });
+
+  it.each([200, 500])('preserves live DOM metadata when fetched HTML has no marker (HTTP %s)', async (status) => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
+      new Response(url.endsWith('.diff') ? diff : '', {
+        status: url.endsWith('/files') ? status : 200,
+      })
+    ));
+    const doc = new DOMParser().parseFromString(
+      '<div class="file" data-path="dist/app.js" data-generated="true"></div>', 'text/html'
+    );
+    const snapshot = await loadPrSnapshot(CTX, doc);
+    expect(snapshot.files[0].isGenerated).toBe(true);
+    expect(snapshot.files[0].hunks).toEqual([]);
+  });
+
+  it('does not fetch or return cached contents when a file is marked generated', async () => {
+    const metadata: PrMetadata = {
+      title: 'Test', state: 'open', author: 'alice', baseRef: 'main', headRef: 'head',
+      descriptionText: '', source: 'dom',
+    };
+    const file: DiffFile = {
+      path: 'dist/app.js', status: 'modified', additions: 1, deletions: 1,
+      isBinary: false, hunks: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(new Response('file content', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await loadFileDiffContent(CTX, metadata, file);
+    fetchMock.mockClear();
+    await expect(loadFileDiffContent(CTX, metadata, { ...file, isGenerated: true }))
+      .rejects.toThrow('Generated file');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
 
 describe('fetchRawFile', () => {
   afterEach(() => {
