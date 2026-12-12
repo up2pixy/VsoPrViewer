@@ -4,19 +4,15 @@ import { parsePrUrl } from '../adapter/url';
 import type { PrContext } from '../types/pr';
 import { App } from './App';
 import { attachShadowKeyboardIsolation } from './keyboardIsolation';
+import { ensureLaunchButton, removeLaunchButton } from './launchButton';
 import stylesText from './styles.css?inline';
 
-const LAUNCH_BUTTON_ID = 'vso-pr-viewer-launch-btn';
 const SHADOW_HOST_ID = 'vso-pr-viewer-shadow-host';
 
 let currentContext: PrContext | null = null;
 let overlayOpen = false;
 let shadowRootMount: Root | null = null;
 let detachKeyboardIsolation: (() => void) | null = null;
-
-function removeLaunchButton(): void {
-  document.getElementById(LAUNCH_BUTTON_ID)?.remove();
-}
 
 function closeOverlay(): void {
   overlayOpen = false;
@@ -61,53 +57,13 @@ function openOverlay(context: PrContext): void {
 }
 
 function injectLaunchButton(context: PrContext): void {
-  const existing = document.getElementById(LAUNCH_BUTTON_ID);
-  if (existing) return;
-
-  const button = document.createElement('button');
-  button.id = LAUNCH_BUTTON_ID;
-  button.type = 'button';
-  button.textContent = 'ADO PR View';
-  button.title = 'Review this Pull Request in an Azure DevOps styled PR UX (uses current browser session)';
-
-  button.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
+  ensureLaunchButton(context, () => {
     if (overlayOpen) {
       closeOverlay();
     } else {
       openOverlay(context);
     }
   });
-
-  // Prefer GitHub's PR header action bar; fall back to a clean floating button
-  const headerActions =
-    document.querySelector('.gh-header-actions') ??
-    document.querySelector('[data-testid="pr-header-actions"]');
-
-  if (headerActions) {
-    button.className = 'btn btn-sm';
-    button.style.backgroundColor = '#0078d4';
-    button.style.color = '#ffffff';
-    button.style.borderColor = '#0078d4';
-    button.style.fontWeight = '600';
-    headerActions.prepend(button);
-  } else {
-    button.style.position = 'fixed';
-    button.style.bottom = '20px';
-    button.style.right = '20px';
-    button.style.zIndex = '2147483630';
-    button.style.padding = '8px 14px';
-    button.style.borderRadius = '4px';
-    button.style.border = '1px solid #005a9e';
-    button.style.backgroundColor = '#0078d4';
-    button.style.color = '#ffffff';
-    button.style.fontWeight = '600';
-    button.style.fontSize = '13px';
-    button.style.cursor = 'pointer';
-    button.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.25)';
-    document.body.appendChild(button);
-  }
 }
 
 function syncWithCurrentUrl(): void {
@@ -137,6 +93,7 @@ function init(): void {
   document.addEventListener('turbo:load', syncWithCurrentUrl);
   document.addEventListener('turbo:render', syncWithCurrentUrl);
   window.addEventListener('popstate', syncWithCurrentUrl);
+  window.addEventListener('resize', syncWithCurrentUrl);
 
   // Close overlay on Escape
   window.addEventListener('keydown', (e) => {
@@ -145,18 +102,23 @@ function init(): void {
     }
   });
 
-  // Fallback observer in case GitHub replaces the PR header DOM dynamically
-  let lastUrl = window.location.href;
+  // Recheck placement after React hydration or responsive header visibility changes.
+  let scheduled = false;
   const observer = new MutationObserver(() => {
-    if (window.location.href !== lastUrl) {
-      lastUrl = window.location.href;
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
       syncWithCurrentUrl();
-    } else if (currentContext && !document.getElementById(LAUNCH_BUTTON_ID)) {
-      injectLaunchButton(currentContext);
-    }
+    });
   });
 
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class', 'style', 'hidden'],
+  });
 }
 
 init();

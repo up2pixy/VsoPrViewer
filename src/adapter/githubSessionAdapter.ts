@@ -17,6 +17,8 @@ import {
   extractInlineCommentForm,
   mergeReviewThreads,
   parseConversationCommentsFromDocument,
+  parseGeneratedFilePathsFromDocument,
+  parseHiddenFileDiffReasonsFromDocument,
   parsePrMetadataFromDocument,
   parseReviewThreadsFromDocument,
 } from './htmlParser';
@@ -33,6 +35,7 @@ interface SessionFetchResult {
   status: number;
   durationMs: number;
   ssoHeader: string | null;
+  contentType: string | null;
   finalUrl: string;
 }
 
@@ -53,6 +56,7 @@ async function fetchWithSession(url: string): Promise<SessionFetchResult> {
           status: number;
           text: string;
           ssoHeader: string | null;
+          contentType?: string | null;
           finalUrl: string;
           durationMs: number;
           error?: string;
@@ -70,6 +74,7 @@ async function fetchWithSession(url: string): Promise<SessionFetchResult> {
       status: response.status,
       durationMs: response.durationMs,
       ssoHeader: response.ssoHeader,
+      contentType: response.contentType ?? null,
       finalUrl: response.finalUrl,
     };
   }
@@ -82,7 +87,8 @@ async function fetchWithSession(url: string): Promise<SessionFetchResult> {
   const text = await response.text();
   const durationMs = Math.round(performance.now() - start);
   const ssoHeader = response.headers.get('X-GitHub-SSO');
-  return { text, status: response.status, durationMs, ssoHeader, finalUrl: response.url || url };
+  const contentType = response.headers.get('Content-Type');
+  return { text, status: response.status, durationMs, ssoHeader, contentType, finalUrl: response.url || url };
 }
 
 function encodePathSegments(value: string): string {
@@ -109,6 +115,7 @@ async function fetchSameOriginHtml(url: string): Promise<SessionFetchResult> {
     status: response.status,
     durationMs,
     ssoHeader,
+    contentType: response.headers.get('Content-Type'),
     finalUrl: response.url || url,
   };
 }
@@ -182,7 +189,7 @@ export async function loadPrSnapshot(
   let files: DiffFile[] = [];
   if (diffSettled.status === 'fulfilled') {
     const res = diffSettled.value;
-    if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
+    if (detectSsoGate(res.status, res.text, res.ssoHeader, res.contentType)) {
       ssoRequired = true;
       ssoMessage = `SAML SSO re-authentication required (HTTP ${res.status} on ${diffUrl}).`;
       diagnostics.push({
@@ -219,9 +226,15 @@ export async function loadPrSnapshot(
   }
 
   let filesThreads: ReviewThread[] = [];
+  const generatedPaths = currentDocument
+    ? parseGeneratedFilePathsFromDocument(currentDocument)
+    : new Set<string>();
+  const hiddenDiffReasons = currentDocument
+    ? parseHiddenFileDiffReasonsFromDocument(currentDocument)
+    : new Map<string, string>();
   if (filesSettled.status === 'fulfilled' && filesSettled.value) {
     const res = filesSettled.value;
-    if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
+    if (detectSsoGate(res.status, res.text, res.ssoHeader, res.contentType)) {
       ssoRequired = true;
       ssoMessage = `SAML SSO re-authentication required (HTTP ${res.status} on ${filesPageUrl}).`;
       diagnostics.push({
@@ -232,6 +245,12 @@ export async function loadPrSnapshot(
       });
     } else if (res.status >= 200 && res.status < 300) {
       const parsedDoc = new DOMParser().parseFromString(res.text, 'text/html');
+      for (const path of parseGeneratedFilePathsFromDocument(parsedDoc)) {
+        generatedPaths.add(path);
+      }
+      for (const [path, reason] of parseHiddenFileDiffReasonsFromDocument(parsedDoc)) {
+        hiddenDiffReasons.set(path, reason);
+      }
       const filesMeta = parsePrMetadataFromDocument(parsedDoc, 'fetched-html');
       if (!metadata.headSha && filesMeta.headSha) {
         metadata = {
@@ -274,7 +293,7 @@ export async function loadPrSnapshot(
   let convThreads: ReviewThread[] = [];
   if (convSettled.status === 'fulfilled' && convSettled.value) {
     const res = convSettled.value;
-    if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
+    if (detectSsoGate(res.status, res.text, res.ssoHeader, res.contentType)) {
       ssoRequired = true;
       ssoMessage = `SAML SSO re-authentication required (HTTP ${res.status} on ${conversationUrl}).`;
       diagnostics.push({
@@ -321,6 +340,17 @@ export async function loadPrSnapshot(
   }
 
   const threads = mergeReviewThreads([filesThreads, domThreads, convThreads]);
+  files = files.map((file) => {
+    const isGenerated = generatedPaths.has(file.path);
+    const diffHiddenReason = hiddenDiffReasons.get(file.path);
+    if (!isGenerated && !diffHiddenReason) return file;
+    return {
+      ...file,
+      ...(isGenerated ? { isGenerated: true } : {}),
+      ...(diffHiddenReason ? { diffHiddenReason } : {}),
+      hunks: [],
+    };
+  });
 
   return {
     context,
@@ -359,7 +389,7 @@ async function submitSameOriginForm(
 
   const text = await response.text();
   const ssoHeader = response.headers.get('X-GitHub-SSO');
-  if (detectSsoGate(response.status, text, ssoHeader)) {
+  if (detectSsoGate(response.status, text, ssoHeader, response.headers.get('Content-Type'))) {
     throw new SsoSessionError(`SAML SSO re-authentication required (HTTP ${response.status}).`);
   }
 
@@ -606,7 +636,7 @@ export async function fetchRawFile(
   const url = `${context.origin}/${context.owner}/${context.repo}/raw/${encodedRef}/${encodedPath}`;
 
   const res = await fetchWithSession(url);
-  if (detectSsoGate(res.status, res.text, res.ssoHeader)) {
+  if (detectSsoGate(res.status, res.text, res.ssoHeader, res.contentType)) {
     throw new SsoSessionError(`SAML SSO required to read raw file (${res.status})`);
   }
   if (res.status < 200 || res.status >= 300) {
@@ -645,6 +675,9 @@ export async function loadFileDiffContent(
   metadata: PrMetadata,
   file: DiffFile
 ): Promise<FileDiffContent> {
+  if (file.isGenerated || file.diffHiddenReason) {
+    throw new Error(file.diffHiddenReason ?? 'Generated file: diff hidden by default on GitHub.');
+  }
   const cacheKey = `${context.url}::${file.oldPath ?? ''}->${file.path}::${metadata.baseSha ?? metadata.baseRef}::${metadata.headSha ?? metadata.headRef}`;
   const cached = fileDiffCache.get(cacheKey);
   if (cached) {

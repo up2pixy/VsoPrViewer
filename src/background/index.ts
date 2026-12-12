@@ -9,6 +9,7 @@ interface SessionFetchResponse {
   status: number;
   text: string;
   ssoHeader: string | null;
+  contentType: string | null;
   finalUrl: string;
   durationMs: number;
   error?: string;
@@ -31,6 +32,7 @@ async function performSessionFetch(url: string): Promise<SessionFetchResponse> {
       status: 0,
       text: '',
       ssoHeader: null,
+      contentType: null,
       finalUrl: url,
       durationMs: 0,
       error: `Blocked disallowed fetch URL: ${url}`,
@@ -46,11 +48,13 @@ async function performSessionFetch(url: string): Promise<SessionFetchResponse> {
     const text = await response.text();
     const durationMs = Date.now() - start;
     const ssoHeader = response.headers.get('X-GitHub-SSO');
+    const contentType = response.headers.get('Content-Type');
     return {
       ok: response.ok,
       status: response.status,
       text,
       ssoHeader,
+      contentType,
       finalUrl: response.url || url,
       durationMs,
     };
@@ -60,6 +64,7 @@ async function performSessionFetch(url: string): Promise<SessionFetchResponse> {
       status: 0,
       text: '',
       ssoHeader: null,
+      contentType: null,
       finalUrl: url,
       durationMs: Date.now() - start,
       error: err instanceof Error ? err.message : String(err),

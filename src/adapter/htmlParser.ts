@@ -11,6 +11,68 @@ function cleanText(value: string | null | undefined): string {
   return (value ?? '').replace(/\s+/g, ' ').trim();
 }
 
+export function parseGeneratedFilePathsFromDocument(doc: Document): Set<string> {
+  const paths = new Set<string>();
+  for (const element of doc.querySelectorAll('[data-generated="true"]')) {
+    const file = element.closest('.file') ?? element;
+    const path =
+      element.getAttribute('data-path') ??
+      file.getAttribute('data-path') ??
+      file.querySelector('[data-path]')?.getAttribute('data-path') ??
+      file.querySelector('[data-tagsearch-path]')?.getAttribute('data-tagsearch-path');
+    if (path) paths.add(path);
+  }
+
+  const visit = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    if (typeof obj.path === 'string' && (obj.isGenerated === true || obj.is_generated === true)) {
+      paths.add(obj.path);
+    }
+    Object.values(obj).forEach(visit);
+  };
+
+  for (const script of doc.querySelectorAll('script[type="application/json"]')) {
+    const text = script.textContent;
+    if (!text || (!text.includes('isGenerated') && !text.includes('is_generated'))) continue;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      // Non-payload scripts may contain malformed JSON.
+      continue;
+    }
+    visit(payload);
+  }
+  return paths;
+}
+
+export function parseHiddenFileDiffReasonsFromDocument(doc: Document): Map<string, string> {
+  const reasons = new Map<string, string>();
+  for (const file of doc.querySelectorAll('.file')) {
+    const loadButton = file.querySelector(
+      '.js-diff-load, .load-diff-button, [data-telemetry-action="pull_requests.diff.load_file"]'
+    );
+    if (!loadButton) continue;
+    const path =
+      file.getAttribute('data-path') ??
+      file.getAttribute('data-tagsearch-path') ??
+      file.querySelector('[data-path]')?.getAttribute('data-path');
+    if (!path) continue;
+    const descriptionIds = loadButton.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+    const description = descriptionIds
+      .map((id) => cleanText(doc.getElementById(id)?.textContent))
+      .filter(Boolean)
+      .join(' ');
+    reasons.set(path, description || 'Diff hidden by default on GitHub.');
+  }
+  return reasons;
+}
+
 function parseStateText(raw: string): PrState {
   const lower = raw.toLowerCase();
   if (lower.includes('draft')) return 'draft';
@@ -721,15 +783,25 @@ export function extractInlineCommentForm(
 /**
  * Checks if an HTTP response or HTML payload indicates a SAML SSO re-authentication gate.
  */
-export function detectSsoGate(status: number, bodyText: string, ssoHeader?: string | null): boolean {
+export function detectSsoGate(
+  status: number,
+  bodyText: string,
+  ssoHeader?: string | null,
+  contentType?: string | null
+): boolean {
   if (ssoHeader && ssoHeader.toLowerCase().includes('required')) {
     return true;
   }
   if (status === 401 || status === 403) {
     return true;
   }
-  if (/single sign-on/i.test(bodyText) && /saml/i.test(bodyText) && /<form/i.test(bodyText)) {
-    return true;
+  if (contentType && !/^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(contentType.trim())) {
+    return false;
   }
-  return false;
+  const trimmed = bodyText.trimStart();
+  if (!/^<(?:!doctype\s+html|html|form)\b/i.test(trimmed)) return false;
+
+  const hasSsoForm = /<form\b[^>]*\baction\s*=\s*["'][^"']*\/(?:sso|saml|sessions\/sso)(?:[/?#"'])/i.test(bodyText);
+  const hasSsoTitle = /<title\b[^>]*>[^<]*single sign-on[^<]*<\/title>/i.test(bodyText);
+  return hasSsoForm || (hasSsoTitle && /<form\b/i.test(bodyText));
 }

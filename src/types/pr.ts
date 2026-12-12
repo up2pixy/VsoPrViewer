@@ -48,6 +48,8 @@ export interface DiffFile {
   additions: number;
   deletions: number;
   isBinary: boolean;
+  isGenerated?: boolean;
+  diffHiddenReason?: string;
   hunks: DiffHunk[];
 }
 
