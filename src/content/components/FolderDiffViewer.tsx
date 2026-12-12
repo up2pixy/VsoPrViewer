@@ -204,7 +204,7 @@ const FolderFileDiffCard: React.FC<FolderFileDiffCardProps> = ({
 
   // Fetch file blobs once activated
   useEffect(() => {
-    if (!activated || isCollapsedCard || file.isBinary || file.isGenerated) return;
+    if (!activated || isCollapsedCard || file.isBinary || file.isGenerated || file.diffHiddenReason) return;
 
     let cancelled = false;
     setContentState((prev) =>
@@ -238,7 +238,7 @@ const FolderFileDiffCard: React.FC<FolderFileDiffCardProps> = ({
   useEffect(() => {
     const host = cmHostRef.current;
     const content = contentState.content;
-    if (!host || !content || isCollapsedCard || file.isBinary || file.isGenerated) {
+    if (!host || !content || isCollapsedCard || file.isBinary || file.isGenerated || file.diffHiddenReason) {
       return;
     }
 
@@ -348,6 +348,7 @@ const FolderFileDiffCard: React.FC<FolderFileDiffCardProps> = ({
     isCollapsedCard,
     file.isBinary,
     file.isGenerated,
+    file.diffHiddenReason,
     theme,
     viewMode,
     collapseUnchanged,
@@ -435,8 +436,8 @@ const FolderFileDiffCard: React.FC<FolderFileDiffCardProps> = ({
             </div>
           )}
 
-          {file.isGenerated ? (
-            <div className="ado-card-placeholder">Generated file. Diff hidden by default on GitHub.</div>
+          {file.isGenerated || file.diffHiddenReason ? (
+            <div className="ado-card-placeholder">{file.diffHiddenReason ?? 'Generated file. Diff hidden by default on GitHub.'}</div>
           ) : file.isBinary ? (
             <div className="ado-card-placeholder">Binary file changed ({file.status}).</div>
           ) : !activated || contentState.loading ? (

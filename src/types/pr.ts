@@ -49,6 +49,7 @@ export interface DiffFile {
   deletions: number;
   isBinary: boolean;
   isGenerated?: boolean;
+  diffHiddenReason?: string;
   hunks: DiffHunk[];
 }
 

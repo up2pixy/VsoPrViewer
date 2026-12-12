@@ -51,6 +51,28 @@ export function parseGeneratedFilePathsFromDocument(doc: Document): Set<string> 
   return paths;
 }
 
+export function parseHiddenFileDiffReasonsFromDocument(doc: Document): Map<string, string> {
+  const reasons = new Map<string, string>();
+  for (const file of doc.querySelectorAll('.file')) {
+    const loadButton = file.querySelector(
+      '.js-diff-load, .load-diff-button, [data-telemetry-action="pull_requests.diff.load_file"]'
+    );
+    if (!loadButton) continue;
+    const path =
+      file.getAttribute('data-path') ??
+      file.getAttribute('data-tagsearch-path') ??
+      file.querySelector('[data-path]')?.getAttribute('data-path');
+    if (!path) continue;
+    const descriptionIds = loadButton.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+    const description = descriptionIds
+      .map((id) => cleanText(doc.getElementById(id)?.textContent))
+      .filter(Boolean)
+      .join(' ');
+    reasons.set(path, description || 'Diff hidden by default on GitHub.');
+  }
+  return reasons;
+}
+
 function parseStateText(raw: string): PrState {
   const lower = raw.toLowerCase();
   if (lower.includes('draft')) return 'draft';

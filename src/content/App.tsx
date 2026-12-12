@@ -178,7 +178,7 @@ export const App: React.FC<AppProps> = ({ context, onClose }) => {
 
   // Lazy-load full before/after blobs whenever the selected file changes
   useEffect(() => {
-    if (!snapshot || !selectedFile || selectedFile.isGenerated) {
+    if (!snapshot || !selectedFile || selectedFile.isGenerated || selectedFile.diffHiddenReason) {
       loadedFilePathRef.current = null;
       setFileContentState({ loading: false, content: null, error: null });
       return;

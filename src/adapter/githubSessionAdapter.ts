@@ -18,6 +18,7 @@ import {
   mergeReviewThreads,
   parseConversationCommentsFromDocument,
   parseGeneratedFilePathsFromDocument,
+  parseHiddenFileDiffReasonsFromDocument,
   parsePrMetadataFromDocument,
   parseReviewThreadsFromDocument,
 } from './htmlParser';
@@ -228,6 +229,9 @@ export async function loadPrSnapshot(
   const generatedPaths = currentDocument
     ? parseGeneratedFilePathsFromDocument(currentDocument)
     : new Set<string>();
+  const hiddenDiffReasons = currentDocument
+    ? parseHiddenFileDiffReasonsFromDocument(currentDocument)
+    : new Map<string, string>();
   if (filesSettled.status === 'fulfilled' && filesSettled.value) {
     const res = filesSettled.value;
     if (detectSsoGate(res.status, res.text, res.ssoHeader, res.contentType)) {
@@ -243,6 +247,9 @@ export async function loadPrSnapshot(
       const parsedDoc = new DOMParser().parseFromString(res.text, 'text/html');
       for (const path of parseGeneratedFilePathsFromDocument(parsedDoc)) {
         generatedPaths.add(path);
+      }
+      for (const [path, reason] of parseHiddenFileDiffReasonsFromDocument(parsedDoc)) {
+        hiddenDiffReasons.set(path, reason);
       }
       const filesMeta = parsePrMetadataFromDocument(parsedDoc, 'fetched-html');
       if (!metadata.headSha && filesMeta.headSha) {
@@ -333,9 +340,17 @@ export async function loadPrSnapshot(
   }
 
   const threads = mergeReviewThreads([filesThreads, domThreads, convThreads]);
-  files = files.map((file) =>
-    generatedPaths.has(file.path) ? { ...file, isGenerated: true, hunks: [] } : file
-  );
+  files = files.map((file) => {
+    const isGenerated = generatedPaths.has(file.path);
+    const diffHiddenReason = hiddenDiffReasons.get(file.path);
+    if (!isGenerated && !diffHiddenReason) return file;
+    return {
+      ...file,
+      ...(isGenerated ? { isGenerated: true } : {}),
+      ...(diffHiddenReason ? { diffHiddenReason } : {}),
+      hunks: [],
+    };
+  });
 
   return {
     context,
@@ -660,8 +675,8 @@ export async function loadFileDiffContent(
   metadata: PrMetadata,
   file: DiffFile
 ): Promise<FileDiffContent> {
-  if (file.isGenerated) {
-    throw new Error('Generated file: diff hidden by default on GitHub.');
+  if (file.isGenerated || file.diffHiddenReason) {
+    throw new Error(file.diffHiddenReason ?? 'Generated file: diff hidden by default on GitHub.');
   }
   const cacheKey = `${context.url}::${file.oldPath ?? ''}->${file.path}::${metadata.baseSha ?? metadata.baseRef}::${metadata.headSha ?? metadata.headRef}`;
   const cached = fileDiffCache.get(cacheKey);

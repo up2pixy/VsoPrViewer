@@ -16,7 +16,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('keeps generated diffs hidden without loading contents in folder and single-file views', async () => {
+it.each([
+  {
+    metadata: { isGenerated: true },
+    message: 'Generated file. Diff hidden by default on GitHub.',
+  },
+  {
+    metadata: { diffHiddenReason: 'Large diffs are not rendered by default.' },
+    message: 'Large diffs are not rendered by default.',
+  },
+])('keeps suppressed diffs hidden in folder and single-file views ($message)', async ({ metadata, message }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const scrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
@@ -30,8 +39,8 @@ it('keeps generated diffs hidden without loading contents in folder and single-f
       descriptionText: '', source: 'dom',
     },
     files: [{
-      path: 'dist/app.js', status: 'modified', additions: 1, deletions: 1,
-      isBinary: false, isGenerated: true, hunks: [],
+      path: 'dist/content.js', status: 'modified', additions: 1, deletions: 1,
+      isBinary: false, ...metadata, hunks: [],
     }],
     threads: [], conversationComments: [], ssoRequired: false, diagnostics: [], loadedAt: '',
   };
@@ -44,7 +53,7 @@ it('keeps generated diffs hidden without loading contents in folder and single-f
       root.render(React.createElement(App, { context: snapshot.context, onClose: vi.fn() }));
     });
     expect(host.querySelector('.ado-folder-file-card')?.textContent)
-      .toContain('Generated file. Diff hidden by default on GitHub.');
+      .toContain(message);
     expect(loadFileDiffContent).not.toHaveBeenCalled();
     const fullFile = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Full file');
     if (!fullFile) throw new Error('Full file button not found');
@@ -52,7 +61,7 @@ it('keeps generated diffs hidden without loading contents in folder and single-f
       fullFile.click();
     });
     expect(host.querySelector('.ado-editor-stage')?.textContent)
-      .toContain('Generated file. Diff hidden by default on GitHub.');
+      .toContain(message);
     expect(host.querySelector('.cm-editor')).toBeNull();
     expect(loadFileDiffContent).not.toHaveBeenCalled();
   } finally {

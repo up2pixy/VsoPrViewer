@@ -187,7 +187,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !content || file.isBinary || file.isGenerated) {
+    if (!host || !content || file.isBinary || file.isGenerated || file.diffHiddenReason) {
       activeEditorRef.current = null;
       setScrollElement(null);
       setChunkCount(0);
@@ -338,6 +338,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
     file.path,
     file.isBinary,
     file.isGenerated,
+    file.diffHiddenReason,
     content,
     theme,
     viewMode,
@@ -510,7 +511,7 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
         </div>
       )}
 
-      {viewMode === 'split' && !file.isBinary && !file.isGenerated && !loading && !error && content && (
+      {viewMode === 'split' && !file.isBinary && !file.isGenerated && !file.diffHiddenReason && !loading && !error && content && (
         <div className="ado-split-subheader">
           <div className="ado-split-pane-label">
             <span className="ado-pane-tag ado-pane-tag-base">Original</span>
@@ -530,8 +531,8 @@ export const CodeMirrorDiffViewer: React.FC<CodeMirrorDiffViewerProps> = ({
       )}
 
       <div className="ado-editor-stage">
-        {file.isGenerated ? (
-          <div className="ado-empty">Generated file. Diff hidden by default on GitHub.</div>
+        {file.isGenerated || file.diffHiddenReason ? (
+          <div className="ado-empty">{file.diffHiddenReason ?? 'Generated file. Diff hidden by default on GitHub.'}</div>
         ) : file.isBinary ? (
           <div className="ado-empty">Binary file changed ({file.status}).</div>
         ) : loading ? (

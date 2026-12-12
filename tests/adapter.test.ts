@@ -76,6 +76,25 @@ diff --git a/${path} b/${path}
     expect(snapshot.files[1].hunks).toHaveLength(1);
   });
 
+  it('suppresses a large-file placeholder even without generated metadata', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => new Response(
+      url.endsWith('.diff') ? diff.replaceAll('dist/app.js', 'dist/content.js') : url.endsWith('/files')
+        ? `<div class="file" data-tagsearch-path="dist/content.js">
+            <button class="js-diff-load" aria-describedby="hidden-diff-reason">Load diff</button>
+            <p id="hidden-diff-reason">Large diffs are not rendered by default.</p>
+          </div>`
+        : '',
+      { status: 200 }
+    )));
+    const snapshot = await loadPrSnapshot(CTX);
+    expect(snapshot.files[0]).toMatchObject({
+      path: 'dist/content.js', additions: 1, deletions: 1, hunks: [],
+      diffHiddenReason: 'Large diffs are not rendered by default.',
+    });
+    expect(snapshot.files[0].isGenerated).toBeUndefined();
+    expect(snapshot.files[1].hunks).toHaveLength(1);
+  });
+
   it.each([200, 500])('preserves live DOM metadata when fetched HTML has no marker (HTTP %s)', async (status) => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
       new Response(url.endsWith('.diff') ? diff : '', {
@@ -105,6 +124,9 @@ diff --git a/${path} b/${path}
     fetchMock.mockClear();
     await expect(loadFileDiffContent(CTX, metadata, { ...file, isGenerated: true }))
       .rejects.toThrow('Generated file');
+    await expect(loadFileDiffContent(CTX, metadata, {
+      ...file, diffHiddenReason: 'Large diffs are not rendered by default.',
+    })).rejects.toThrow('Large diffs are not rendered by default.');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

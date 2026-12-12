@@ -2,9 +2,46 @@ import { describe, expect, it } from 'vitest';
 import {
   detectSsoGate,
   parseGeneratedFilePathsFromDocument,
+  parseHiddenFileDiffReasonsFromDocument,
   parsePrMetadataFromDocument,
   parseReviewThreadsFromDocument,
 } from '../src/adapter/htmlParser';
+
+describe('parseHiddenFileDiffReasonsFromDocument', () => {
+  it('honors explicit Load diff placeholders for large and generated files, not ordinary collapsed files', () => {
+    const doc = new DOMParser().parseFromString(`
+      <div class="file" data-tagsearch-path="dist/content.js">
+        <div class="file-header" data-path="dist/content.js"></div>
+        <include-fragment class="js-diff-entry-loader">
+          <button class="js-diff-load" aria-describedby="hidden-diff-reason-content">Load diff</button>
+          <p id="hidden-diff-reason-content">Large diffs are not rendered by default.</p>
+        </include-fragment>
+      </div>
+      <div class="file" data-tagsearch-path="dist/background.js">
+        <button class="load-diff-button" aria-describedby="hidden-diff-reason-background">Load diff</button>
+        <p id="hidden-diff-reason-background">Some generated files are not rendered by default.</p>
+      </div>
+      <div class="file" data-path="src/app.ts" data-collapsed="true">
+        <button class="js-details-target" aria-expanded="false">Toggle diff contents</button>
+        <table class="diff-table"><tr><td>Source</td></tr></table>
+      </div>
+    `, 'text/html');
+    expect([...parseHiddenFileDiffReasonsFromDocument(doc)]).toEqual([
+      ['dist/content.js', 'Large diffs are not rendered by default.'],
+      ['dist/background.js', 'Some generated files are not rendered by default.'],
+    ]);
+  });
+
+  it('provides an explicit placeholder when GitHub omits the reason', () => {
+    const doc = new DOMParser().parseFromString(`
+      <div class="file" data-path="large.txt">
+        <button data-telemetry-action="pull_requests.diff.load_file">Load diff</button>
+      </div>
+    `, 'text/html');
+    expect(parseHiddenFileDiffReasonsFromDocument(doc).get('large.txt'))
+      .toBe('Diff hidden by default on GitHub.');
+  });
+});
 
 describe('parseGeneratedFilePathsFromDocument', () => {
   it('reads classic generated-file markers without guessing from filenames or collapsed state', () => {
